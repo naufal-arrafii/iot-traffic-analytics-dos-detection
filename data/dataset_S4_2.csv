@@ -1,0 +1,61 @@
+waktu,device,mac_address,scenario,packet_count,byte_count,packet_rate,connection_count,protocol,topic,payload_size,kondisi_traffic,keterangan_anomali
+29-11-2026 14:09:36,192.168.7.103,e0:8c:fe:5c:9e:00,S4,2,207,2,1,MQTT,iot/jarak,86,ANOMALI,PPS dan BPS melebihi threshold
+29-11-2026 14:09:37,192.168.7.103,e0:8c:fe:5c:9e:00,S4,2,207,2,1,MQTT,iot/jarak,86,ANOMALI,PPS dan BPS melebihi threshold
+29-11-2026 14:09:38,192.168.7.103,e0:8c:fe:5c:9e:00,S4,2,207,2,1,MQTT,iot/jarak,86,ANOMALI,PPS dan BPS melebihi threshold
+29-11-2026 14:09:39,192.168.7.103,e0:8c:fe:5c:9e:00,S4,2,207,2,1,MQTT,iot/jarak,86,ANOMALI,PPS dan BPS melebihi threshold
+29-11-2026 14:09:40,192.168.7.103,e0:8c:fe:5c:9e:00,S4,2,207,2,1,MQTT,iot/jarak,86,ANOMALI,PPS dan BPS melebihi threshold
+29-11-2026 14:09:41,192.168.7.103,e0:8c:fe:5c:9e:00,S4,2,207,2,1,MQTT,iot/jarak,86,ANOMALI,PPS dan BPS melebihi threshold
+29-11-2026 14:09:42,192.168.7.103,e0:8c:fe:5c:9e:00,S4,2,207,2,1,MQTT,iot/jarak,86,ANOMALI,PPS dan BPS melebihi threshold
+29-11-2026 14:09:43,192.168.7.102,d4:e9:f4:65:07:7c,S4,2,203,2,1,MQTT,iot/suhu,83,ANOMALI,PPS dan BPS melebihi threshold
+29-11-2026 14:09:43,192.168.7.103,e0:8c:fe:5c:9e:00,S4,4,413,4,1,MQTT,iot/jarak,86,ANOMALI,PPS dan BPS melebihi threshold
+29-11-2026 14:09:43,192.168.7.104,38:18:2b:b1:d4:c8,S4,4,3088,4,1,MQTT,iot/kamera,,ANOMALI,PPS melebihi threshold
+29-11-2026 14:09:43,192.168.7.105,d4:e9:f4:65:8d:44,S4,2,181,2,1,MQTT,iot/cahaya,59,ANOMALI,PPS dan BPS melebihi threshold
+29-11-2026 14:09:44,192.168.7.102,d4:e9:f4:65:07:7c,S4,32,6431,32,1,MQTT,iot/suhu,90,ANOMALI,PPS dan BPS melebihi threshold
+29-11-2026 14:09:44,192.168.7.103,e0:8c:fe:5c:9e:00,S4,30,5816,30,1,MQTT,iot/jarak,87,ANOMALI,PPS dan BPS melebihi threshold
+29-11-2026 14:09:44,192.168.7.104,38:18:2b:b1:d4:c8,S4,12,7848,12,1,MQTT,iot/kamera,,ANOMALI,PPS melebihi threshold
+29-11-2026 14:09:44,192.168.7.105,d4:e9:f4:65:8d:44,S4,32,5484,32,1,MQTT,iot/cahaya,68,ANOMALI,PPS dan BPS melebihi threshold
+29-11-2026 14:09:45,192.168.7.102,d4:e9:f4:65:07:7c,S4,36,7146,36,1,MQTT,iot/suhu,90,ANOMALI,PPS dan BPS melebihi threshold
+29-11-2026 14:09:45,192.168.7.103,e0:8c:fe:5c:9e:00,S4,40,7144,40,1,MQTT,iot/jarak,87,ANOMALI,PPS dan BPS melebihi threshold
+29-11-2026 14:09:45,192.168.7.104,38:18:2b:b1:d4:c8,S4,10,4989,10,1,MQTT,iot/kamera,13087,ANOMALI,PPS melebihi threshold
+29-11-2026 14:09:45,192.168.7.105,d4:e9:f4:65:8d:44,S4,38,6286,38,1,MQTT,iot/cahaya,68,ANOMALI,PPS dan BPS melebihi threshold
+29-11-2026 14:09:46,192.168.7.102,d4:e9:f4:65:07:7c,S4,36,6989,36,1,MQTT,iot/suhu,91,ANOMALI,PPS dan BPS melebihi threshold
+29-11-2026 14:09:46,192.168.7.103,e0:8c:fe:5c:9e:00,S4,40,7295,40,1,MQTT,iot/jarak,88,ANOMALI,PPS dan BPS melebihi threshold
+29-11-2026 14:09:46,192.168.7.104,38:18:2b:b1:d4:c8,S4,12,3112,12,1,MQTT,iot/kamera,74,ANOMALI,PPS melebihi threshold
+29-11-2026 14:09:46,192.168.7.105,d4:e9:f4:65:8d:44,S4,38,6009,38,1,MQTT,iot/cahaya,69,ANOMALI,PPS dan BPS melebihi threshold
+29-11-2026 14:09:47,192.168.7.102,d4:e9:f4:65:07:7c,S4,36,7094,36,1,MQTT,iot/suhu,91,ANOMALI,PPS dan BPS melebihi threshold
+29-11-2026 14:09:47,192.168.7.103,e0:8c:fe:5c:9e:00,S4,38,6992,38,1,MQTT,iot/jarak,88,ANOMALI,PPS dan BPS melebihi threshold
+29-11-2026 14:09:47,192.168.7.104,38:18:2b:b1:d4:c8,S4,7,3546,7,1,MQTT,iot/kamera,74,ANOMALI,PPS melebihi threshold
+29-11-2026 14:09:47,192.168.7.105,d4:e9:f4:65:8d:44,S4,42,6473,42,1,MQTT,iot/cahaya,69,ANOMALI,PPS dan BPS melebihi threshold
+29-11-2026 14:09:48,192.168.7.102,d4:e9:f4:65:07:7c,S4,38,7202,38,1,MQTT,iot/suhu,91,ANOMALI,PPS dan BPS melebihi threshold
+29-11-2026 14:09:48,192.168.7.103,e0:8c:fe:5c:9e:00,S4,42,7405,42,1,MQTT,iot/jarak,88,ANOMALI,PPS dan BPS melebihi threshold
+29-11-2026 14:09:48,192.168.7.104,38:18:2b:b1:d4:c8,S4,7,1962,7,1,MQTT,iot/kamera,74,ANOMALI,PPS melebihi threshold
+29-11-2026 14:09:48,192.168.7.105,d4:e9:f4:65:8d:44,S4,42,6476,42,1,MQTT,iot/cahaya,69,ANOMALI,PPS dan BPS melebihi threshold
+29-11-2026 14:09:49,192.168.7.102,d4:e9:f4:65:07:7c,S4,38,7408,38,1,MQTT,iot/suhu,91,ANOMALI,PPS dan BPS melebihi threshold
+29-11-2026 14:09:49,192.168.7.103,e0:8c:fe:5c:9e:00,S4,34,6674,34,1,MQTT,iot/jarak,88,ANOMALI,PPS dan BPS melebihi threshold
+29-11-2026 14:09:49,192.168.7.104,38:18:2b:b1:d4:c8,S4,10,4188,10,1,MQTT,iot/kamera,75,ANOMALI,PPS melebihi threshold
+29-11-2026 14:09:49,192.168.7.105,d4:e9:f4:65:8d:44,S4,36,5976,36,1,MQTT,iot/cahaya,69,ANOMALI,PPS dan BPS melebihi threshold
+29-11-2026 14:09:50,192.168.7.102,d4:e9:f4:65:07:7c,S4,38,7202,38,1,MQTT,iot/suhu,91,ANOMALI,PPS dan BPS melebihi threshold
+29-11-2026 14:09:50,192.168.7.103,e0:8c:fe:5c:9e:00,S4,38,7293,38,1,MQTT,iot/jarak,88,ANOMALI,PPS dan BPS melebihi threshold
+29-11-2026 14:09:50,192.168.7.104,38:18:2b:b1:d4:c8,S4,8,2657,8,1,MQTT,iot/kamera,75,ANOMALI,PPS melebihi threshold
+29-11-2026 14:09:50,192.168.7.105,d4:e9:f4:65:8d:44,S4,40,6288,40,1,MQTT,iot/cahaya,69,ANOMALI,PPS dan BPS melebihi threshold
+29-11-2026 14:09:51,192.168.7.102,d4:e9:f4:65:07:7c,S4,36,6991,36,1,MQTT,iot/suhu,91,ANOMALI,PPS dan BPS melebihi threshold
+29-11-2026 14:09:51,192.168.7.103,e0:8c:fe:5c:9e:00,S4,36,6783,36,1,MQTT,iot/jarak,88,ANOMALI,PPS dan BPS melebihi threshold
+29-11-2026 14:09:51,192.168.7.104,38:18:2b:b1:d4:c8,S4,14,4049,14,1,MQTT,iot/kamera,75,ANOMALI,PPS melebihi threshold
+29-11-2026 14:09:51,192.168.7.105,d4:e9:f4:65:8d:44,S4,38,6096,38,1,MQTT,iot/cahaya,69,ANOMALI,PPS dan BPS melebihi threshold
+29-11-2026 14:09:52,192.168.7.102,d4:e9:f4:65:07:7c,S4,34,6780,34,1,MQTT,iot/suhu,91,ANOMALI,PPS dan BPS melebihi threshold
+29-11-2026 14:09:52,192.168.7.103,e0:8c:fe:5c:9e:00,S4,38,7292,38,1,MQTT,iot/jarak,88,ANOMALI,PPS dan BPS melebihi threshold
+29-11-2026 14:09:52,192.168.7.104,38:18:2b:b1:d4:c8,S4,8,2034,8,1,MQTT,iot/kamera,75,ANOMALI,PPS melebihi threshold
+29-11-2026 14:09:52,192.168.7.105,d4:e9:f4:65:8d:44,S4,38,6250,38,1,MQTT,iot/cahaya,69,ANOMALI,PPS dan BPS melebihi threshold
+29-11-2026 14:09:53,192.168.7.102,d4:e9:f4:65:07:7c,S4,38,7305,38,1,MQTT,iot/suhu,91,ANOMALI,PPS dan BPS melebihi threshold
+29-11-2026 14:09:53,192.168.7.103,e0:8c:fe:5c:9e:00,S4,38,7087,38,1,MQTT,iot/jarak,88,ANOMALI,PPS dan BPS melebihi threshold
+29-11-2026 14:09:53,192.168.7.104,38:18:2b:b1:d4:c8,S4,11,3976,11,1,MQTT,iot/kamera,75,ANOMALI,PPS dan BPS melebihi threshold
+29-11-2026 14:09:53,192.168.7.105,d4:e9:f4:65:8d:44,S4,38,6085,38,1,MQTT,iot/cahaya,69,ANOMALI,PPS dan BPS melebihi threshold
+29-11-2026 14:09:54,192.168.7.102,d4:e9:f4:65:07:7c,S4,5,674,5,1,MQTT,iot/suhu,91,ANOMALI,PPS dan BPS melebihi threshold
+29-11-2026 14:09:54,192.168.7.103,e0:8c:fe:5c:9e:00,S4,9,1289,9,1,MQTT,iot/jarak,88,ANOMALI,PPS dan BPS melebihi threshold
+29-11-2026 14:09:54,192.168.7.104,38:18:2b:b1:d4:c8,S4,10,3210,10,1,MQTT,iot/kamera,75,ANOMALI,PPS dan BPS melebihi threshold
+29-11-2026 14:09:54,192.168.7.105,d4:e9:f4:65:8d:44,S4,5,591,5,1,MQTT,iot/cahaya,69,ANOMALI,PPS dan BPS melebihi threshold
+29-11-2026 14:09:55,192.168.7.103,e0:8c:fe:5c:9e:00,S4,2,207,2,1,MQTT,iot/jarak,86,ANOMALI,PPS dan BPS melebihi threshold
+29-11-2026 14:09:55,192.168.7.104,38:18:2b:b1:d4:c8,S4,13,8873,13,1,MQTT,iot/kamera,,ANOMALI,PPS dan BPS melebihi threshold
+29-11-2026 14:09:56,192.168.7.103,e0:8c:fe:5c:9e:00,S4,2,207,2,1,MQTT,iot/jarak,86,ANOMALI,PPS dan BPS melebihi threshold
+29-11-2026 14:09:56,192.168.7.104,38:18:2b:b1:d4:c8,S4,9,5524,9,1,MQTT,iot/kamera,13194,ANOMALI,PPS dan BPS melebihi threshold
+29-11-2026 14:09:57,192.168.7.103,e0:8c:fe:5c:9e:00,S4,2,207,2,1,MQTT,iot/jarak,86,ANOMALI,PPS dan BPS melebihi threshold

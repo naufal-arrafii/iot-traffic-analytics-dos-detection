@@ -1,14 +1,10 @@
 #!/usr/bin/env python3
-"""MINT — Web dashboard Flask v9.2.5: sesi rekam tanpa tshark + threshold
-live + peringatan serangan di semua halaman.
+"""MINT — Dashboard Flask dengan perekaman tshark dan deteksi MQTT.
+
+Threshold aktif: PPS/BPS untuk semua ESP32, payload untuk ESP32-CAM.
 
 Perubahan penting v9.2.5 (perbaikan hasil uji lapangan v9.2.1):
-  * SESI REKAM TANPA DEPENDENSI: perekam sesi baru (menu "Sesi & Dataset")
-    membangun PCAP yang VALID sendiri dari setiap pesan MQTT yang dilihat
-    broker (paket Ethernet/IP/TCP/MQTT-PUBLISH tersintesis lengkap dgn
-    checksum, MAC & IP node asli dari devices.json) — file .pcap TIDAK
-    PERNAH lagi kosong walau tshark/Wireshark tidak terpasang. Dataset CSV
-    window 1-detik (skema sama dgn dataset_BASE.csv) ditulis langsung.
+  * SESI REKAM: PCAP asli wajib menggunakan tshark; gagal capture menghasilkan error.
   * PERINGATAN SERANGAN DI SEMUA HALAMAN (fix "S4 tidak ada warning"):
     toast merah + bunyi lembut muncul di halaman APA PUN begitu alert baru
     terdeteksi; halaman Serangan kini punya panel "Deteksi Realtime"
@@ -99,8 +95,12 @@ SECRET_FILE = os.path.join(BASE, ".secret_key")
 
 # modul analyzer dipakai ulang oleh analyzer terintegrasi (v8.1)
 sys.path.insert(0, os.path.join(ROOT, "analyzer"))
+sys.path.insert(0, os.path.join(ROOT, "scripts"))
 import detection                                       # noqa: E402
+from detection import metric_enabled, metrics_for  # noqa: E402
 import tshark_io                                       # noqa: E402
+from pcap_analyzer import FIELDS as NETWORK_FIELDS, parse_fields, aggregate, CameraPayloadReader
+from pcap_analyzer import SOURCE as NETWORK_SOURCE, metric_row, zero_row, baseline as network_baseline
 from live_analyzer import InfluxWriter, Output        # noqa: E402
 from notifier import telegram_enabled                  # noqa: E402
 
@@ -129,6 +129,11 @@ def _read_json(path, default):
             return json.load(f)
     except Exception:
         return default
+
+
+def _network_thresholds():
+    th = _read_json(THRESHOLDS_PATH, {})
+    return th if th.get("metric_source") == NETWORK_SOURCE else {}
 
 
 def _secret_key():
@@ -233,6 +238,8 @@ class MqttCache:
         self.connected = False
         self.enabled = False
         self.rx_count = 0
+        self._client = None
+        self.diag_status = None
         self.photo_history_max = 10   # jumlah foto terakhir yang disimpan per topik
         # v9.2.5: hook perekam sesi — callable(ts, topic, raw_bytes) dipanggil
         # untuk SETIAP pesan data (bukan status/LWT). Perekam sesi memakai ini
@@ -277,17 +284,29 @@ class MqttCache:
     def _on_connect(self, client, userdata, flags, rc, props=None):
         self.connected = (rc == 0)
         if self.connected:
+            self._client = client
             client.subscribe("iot/#", qos=0)
             _log(f"MQTT cache tersambung ke broker {self.host}:{self.port}")
 
     def _on_disconnect(self, *a):
         self.connected = False
+        self._client = None
 
     def _on_message(self, client, userdata, msg):
         raw = msg.payload
         topic = msg.topic or "?"
         now = time.time()
         self.rx_count += 1
+
+        if topic == "iot/cmd" or topic.startswith("iot/cmd/"):
+            return
+        if topic == "iot/kamera/uji/status":
+            if not msg.retain:
+                txt = raw[:80].decode("ascii", errors="replace")
+                m = re.fullmatch(r"([0-9a-f]{16}) (accepted|api_ok|rejected_not_ready|rejected_cooldown|rejected_busy|failed_memory|failed_transfer)", txt)
+                if m:
+                    self.diag_status = {"id": m[1], "status": m[2], "ts": now}
+            return
 
         # topik status / LWT: ".../status", ".../lwt", dst.
         base = topic
@@ -305,12 +324,13 @@ class MqttCache:
                 self.status[base] = ("ONLINE", now)
             return
 
-        # metrik terintegrasi: catat SEMUA pesan data (sensor + foto) agar
-        # PPS/BPS tetap terbaca walaupun tshark tidak tersedia
-        self.metric_q.append((now, topic, len(raw)))
+        # Pesan retained saat subscribe ulang bukan telemetri baru.
+        if msg.retain:
+            return
 
-        # v9.2.5: umpankan pesan ke perekam sesi (bila sedang merekam).
-        # Dibungkus try agar perekam yang error tidak mengganggu cache.
+        # Subscriber hanya menyimpan telemetri; tidak mengisi PPS/BPS jaringan.
+
+        # Statistik pesan subscriber untuk informasi sesi, bukan penghitung paket CSV.
         for hook in self.hooks:
             try:
                 hook(now, topic, raw)
@@ -332,6 +352,20 @@ class MqttCache:
                                   "readings": None, "text": "(foto JPEG)"}
             return
 
+        # Topik terdaftar hanya menerima format telemetri firmware yang sesuai.
+        # Payload simulasi tidak boleh mengganti pembacaan terakhir.
+        reg = _read_json(DEVICES_PATH, {})
+        node = next((n for n in reg.get("nodes", []) if n.get("topic") == topic), None)
+        if node:
+            try:
+                obj = json.loads(raw)
+            except (ValueError, UnicodeError):
+                return
+            if (not isinstance(obj, dict) or obj.get("atk")
+                    or obj.get("device") != node.get("name") or obj.get("sensor") != node.get("sensor")):
+                return
+            if not _parse_readings(topic, raw):
+                return
         # payload sensor biasa
         entry = {"ts": now, "size": len(raw),
                  "readings": _parse_readings(topic, raw), "text": None}
@@ -339,6 +373,101 @@ class MqttCache:
             txt = raw[:80].decode("utf-8", errors="replace")
             entry["text"] = txt if len(raw) <= 80 else txt[:60] + "…"
         self.latest[topic] = entry
+
+    def request_camera_diag(self, request_id):
+        # Only the configured local MINT broker, one fixed diagnostic, no retry.
+        client = self._client
+        if self.host not in ("192.168.7.101", "127.0.0.1", "localhost"):
+            return False, "Broker bukan alamat lab MINT yang didukung."
+        if not self.connected or client is None or not client.is_connected():
+            return False, "MQTT dashboard belum tersambung."
+        try:
+            msg = client.publish("iot/cmd/kamera", "DIAG_S3 " + request_id, qos=0, retain=False)
+            if msg.rc != 0:
+                return False, "Permintaan tidak dapat dikirim ke MQTT."
+            # QoS 0: enqueue is not evidence of delivery or transfer success.
+            return True, "Permintaan S3 diajukan; menunggu konfirmasi kamera."
+        except Exception:
+            return False, "Pengiriman permintaan gagal; periksa broker."
+
+    def request_lab_test(self, kode, target=None, rate=None):
+        # Fixed, low-volume, time-bounded presets for the registered local testbed.
+        presets = {
+            "S1": [("iot/suhu", "S1:60:12")],
+            "S2": [("iot/jarak", "S2:30")],
+            "S4": [(t, "S4:10:12") for t in (
+                "iot/suhu", "iot/jarak", "iot/kamera", "iot/cahaya")],
+        }
+        expected = {"iot/suhu": "192.168.7.102", "iot/jarak": "192.168.7.103",
+                    "iot/kamera": "192.168.7.104", "iot/cahaya": "192.168.7.105"}
+        commands = presets.get(kode)
+        if not commands:
+            return False, "Skenario tidak didukung."
+        if kode in ("S1", "S2"):
+            target = target or commands[0][0]
+            if target not in expected:
+                return False, "Pilih node lab yang terdaftar."
+            commands = [(target, commands[0][1])]
+        if kode in ("S1", "S4"):
+            lower = 11 if kode == "S1" else 1
+            rate = 12 if rate is None else rate
+            if type(rate) is not int or not lower <= rate <= 100:
+                return False, "Rate di luar profil lab yang diizinkan."
+            commands = [(topic, command.rsplit(":", 1)[0] + ":" + str(rate))
+                        for topic, command in commands]
+        reg = _read_json(DEVICES_PATH, {})
+        actual = {n.get("topic"): n.get("ip") for n in reg.get("nodes", [])}
+        if (self.host not in ("192.168.7.101", "127.0.0.1", "localhost")
+                or self.port != 1883 or reg.get("broker_ip") != "192.168.7.101"
+                or len(reg.get("nodes", [])) != 4 or actual != expected):
+            return False, "Kontrol hanya tersedia pada empat node jaringan lab MINT terdaftar."
+        client = self._client
+        if not self.connected or client is None or not client.is_connected():
+            return False, "MQTT dashboard belum tersambung."
+        # Check recent data before requesting a test. No retries or retained commands.
+        now = time.time()
+        for topic, _ in commands:
+            seen = self.latest.get(topic) or {}
+            status = self.status.get(topic, (None, 0))
+            if status[0] == "OFFLINE" or now - seen.get("ts", 0) > 35:
+                return False, "Pastikan semua node target online dan mengirim telemetri normal."
+        sent = []
+        try:
+            for topic, command in commands:
+                msg = client.publish("iot/cmd/" + topic.split("/", 1)[1], command, qos=0, retain=False)
+                if msg.rc != 0:
+                    raise RuntimeError("publish gagal")
+                sent.append(topic)
+        except Exception:
+            for topic in sent:
+                self.request_normal(topic)
+            return False, "Pengiriman tidak lengkap; pemulihan diajukan untuk node yang sudah dikirimi. Periksa perangkat."
+        return True, "Perintah uji diajukan ke perangkat; konfirmasi hasil pada grafik dan PCAP."
+
+    def request_normal(self, target):
+        # Recovery only: fixed lab broker, registered hardware topics, no retained command.
+        topics = {
+            "iot/suhu": "iot/cmd/suhu",
+            "iot/jarak": "iot/cmd/jarak",
+            "iot/kamera": "iot/cmd/kamera",
+            "iot/cahaya": "iot/cmd/cahaya",
+            "4 node terdaftar": "iot/cmd/all",
+        }
+        topic = topics.get(target)
+        if not topic:
+            return False, "Target pemulihan tidak didukung. Kembalikan perangkat ke normal secara lokal."
+        if self.host not in ("192.168.7.101", "127.0.0.1", "localhost") or self.port != 1883:
+            return False, "Broker bukan alamat lab MINT yang didukung."
+        client = self._client
+        if not self.connected or client is None or not client.is_connected():
+            return False, "MQTT dashboard belum tersambung."
+        try:
+            msg = client.publish(topic, "NORMAL", qos=0, retain=False)
+            if msg.rc != 0:
+                return False, "Permintaan pemulihan tidak dapat dikirim ke MQTT."
+            return True, "Perintah NORMAL diajukan; konfirmasi pemulihan pada perangkat dan grafik."
+        except Exception:
+            return False, "Pengiriman pemulihan gagal; periksa broker atau gunakan kontrol lokal."
 
     # -------------------------------------------------------------- akses
     def by_topic(self, topic):
@@ -372,30 +501,58 @@ CACHE = MqttCache(broker_ip())
 
 # ------------------------------------------------ analyzer terintegrasi (v8.1)
 def _detect_iface():
-    """Cari interface capture: variabel MINT_IFACE dulu, lalu tebak dari tshark -D."""
-    env = os.environ.get("MINT_IFACE")
+    r"""Pilih interface FISIK, bukan adaptor virtual WSL/Hyper-V/Docker.
+
+    MINT_IFACE tetap prioritas tertinggi (nama, nomor, atau \Device\NPF GUID).
+    TShark -D menampilkan `nomor. \Device\NPF_{GUID} (deskripsi)` di Windows;
+    pencocokan lama terhadap nama GUID salah memilih vEthernet.
+    """
+    env = os.environ.get("MINT_IFACE", "").strip()
     if env:
+        _log(f"Interface tshark dipilih manual (MINT_IFACE={env})")
         return env
     exe = tshark_io.resolve_tshark()
     if not exe:
         return None
     try:
-        out = subprocess.run([exe, "-D"], capture_output=True, text=True,
-                             timeout=15).stdout or ""
-    except Exception:
+        result = subprocess.run([exe, "-D"], capture_output=True, text=True,
+                                errors="replace", timeout=15)
+        out = result.stdout or ""
+    except Exception as e:
+        _log(f"Tidak bisa membaca daftar interface tshark: {e}")
         return None
-    names = []
+    candidates = []
     for line in out.splitlines():
-        m = re.match(r"^\s*\d+\.\s+(.+?)\s*(?:\([^)]*\))?\s*$", line)
-        low = line.lower()
-        if m and "loopback" not in low and "bluetooth" not in low \
-                and "adapter for" not in low:
-            names.append(m.group(1).strip())
-    for want in ("wi-fi", "wifi", "wlan", "wireless", "ethernet", "eth"):
-        for n in names:
-            if want in n.lower():
-                return n
-    return names[0] if names else None
+        m = re.match(r"^\s*(\d+)\.\s+(.+?)\s*$", line)
+        if not m:
+            continue
+        number, entry = m.groups()
+        low = entry.lower()
+        if any(x in low for x in ("loopback", "bluetooth", "adapter for generic")):
+            continue
+        # Menggunakan nomor dari `tshark -D` menghindari masalah
+        # nama device Windows yang menyertakan tanda kurung.
+        virtual = any(x in low for x in (
+            "vethernet", "hyper-v", "wsl", "docker", "virtualbox",
+            "vmware", "npcap loopback", "tunnel", "teredo", "vpn"))
+        wifi = any(x in low for x in ("wi-fi", "wifi", "wireless", "wlan", "802.11"))
+        ethernet = any(x in low for x in ("ethernet", "realtek", "intel(r) ethernet"))
+        # Wi-Fi lebih umum untuk testbed ESP32, Ethernet fisik prioritas kedua.
+        score = (100 if wifi else 80 if ethernet else 10) - (200 if virtual else 0)
+        candidates.append((score, number, entry, virtual))
+    if not candidates:
+        _log("Tidak ada interface tshark yang cocok. Cek `tshark -D` / MINT_IFACE.")
+        return None
+    candidates.sort(key=lambda x: x[0], reverse=True)
+    _, number, entry, virtual = candidates[0]
+    if virtual:
+        _log("PERINGATAN: hanya interface virtual yang ditemukan; "
+             "capture mungkin tidak memuat traffic ESP32. Atur MINT_IFACE.")
+    _log(f"Interface tshark terpilih: {number}. {entry}")
+    _log("Jika Ethernet bukan jalur jaringan MQTT Anda, jalankan `tshark -D` "
+         "dan atur MINT_IFACE ke nomor Wi-Fi yang benar. Pilihan otomatis "
+         "tidak membuktikan bahwa paket ESP32 terlihat.")
+    return number
 
 
 class IntegratedAnalyzer:
@@ -418,7 +575,7 @@ class IntegratedAnalyzer:
     def __init__(self, cache):
         self.cache = cache
         self.engine = self._make_engine()
-        self.out = Output(RUN_DIR, self.engine, "mqtt")
+        self.out = Output(RUN_DIR, self.engine, "tshark:pending")
         self.influx = None
         self.source = None            # "tshark:<iface>" | "mqtt" | None
         self.iface = _detect_iface()
@@ -435,9 +592,16 @@ class IntegratedAnalyzer:
         self._last_handle_ts = 0.0    # waktu _handle/heartbeat terakhir
         self._tshark_last_row = 0.0   # waktu tshark terakhir menghasilkan baris
         self._blind_warned = False
+        self._late_packets = 0
+        self._late_warn_ts = 0.0
+        # Rekap protokol dari aliran tshark live (rolling 15 menit).
+        # Berbeda dari sesi PCAP: tidak perlu MULAI REKAM.
+        self._protocol_lock = threading.Lock()
+        self._protocol_windows = deque()  # (epoch_second, {protocol: jumlah})
+        self._protocol_latest = 0.0
         atexit.register(self._shutdown)
         if self.tshark_failed:
-            _log("tshark tidak ditemukan — metrik PPS/BPS memakai fallback MQTT "
+            _log("tshark tidak ditemukan — metrik PPS/BPS tidak tersedia "
                  "(instal Wireshark utk capture per-IP)")
         threading.Thread(target=self._tshark_loop, daemon=True).start()
         threading.Thread(target=self._dispatch, daemon=True).start()
@@ -445,9 +609,9 @@ class IntegratedAnalyzer:
     # ---------------------------------------------------------- setup
     @staticmethod
     def _make_engine():
-        thresholds = _read_json(THRESHOLDS_PATH, {})
+        thresholds = _network_thresholds()
         if not thresholds.get("devices"):
-            _log("thresholds.json belum terkalibrasi — memakai fallback global "
+            _log("thresholds.json belum terkalibrasi untuk paket Tshark — deteksi menunggu BASE "
                  "(jalankan threshold_baseline.py utk hasil terbaik)")
         return detection.ThresholdEngine(thresholds, thresholds.get("params"))
 
@@ -579,8 +743,8 @@ class IntegratedAnalyzer:
         server<->broker (subscribe dashboard, feeder, dsb.) bukan trafik
         node dan dulu membuat server muncul sebagai node "TAK TERDAFTAR".
         """
-        if r["device"] == broker_ip():
-            return                      # server/broker bukan node yang dipantau
+        if not self._is_monitored(r):
+            return
         sec = int(r["ts"])
         if sec <= self._last_sec:
             return                      # detik sudah diproses (data terlambat)
@@ -601,59 +765,146 @@ class IntegratedAnalyzer:
         d["n_connect"] = max(d.get("n_connect") or 0, r.get("n_connect") or 0)
         d["retrans"] = max(d.get("retrans") or 0, r.get("retrans") or 0)
 
+    # ---------------------------------------------------------- filter node
+    def _local_ips(self):
+        """IP milik laptop server sendiri (di-cache 30 dtk)."""
+        now = time.time()
+        if now - getattr(self, "_lip_ts", 0) < 30:
+            return self._lip
+        ips = {"127.0.0.1", "::1"}
+        try:
+            if HAS_PSUTIL:
+                for addrs in psutil.net_if_addrs().values():
+                    for a in addrs:
+                        if a.family == socket.AF_INET:
+                            ips.add(a.address)
+            ips.update(socket.gethostbyname_ex(socket.gethostname())[2])
+        except Exception:
+            pass
+        self._lip, self._lip_ts = ips, now
+        return ips
+
+    def _registry_ips(self):
+        now = time.time()
+        if now - getattr(self, "_rip_ts", 0) < 5:
+            return self._rip
+        reg = _read_json(DEVICES_PATH, {})
+        self._rip = {n["ip"] for n in reg.get("nodes", []) if n.get("ip")}
+        self._rip_ts = now
+        return self._rip
+
+    def _is_monitored(self, r):
+        """Apakah baris window ini layak jadi 'node' di dashboard?
+
+        v9.2.6 (fix kartu TAK TERDAFTAR yang muncul-hilang di Beranda):
+        tshark menangkap SEMUA paket port 1883 — CONNECT/PINGREQ/SUBSCRIBE
+        dari laptop server sendiri (atau IP bridge Docker) ikut terhitung
+        sebagai 'perangkat' walau tidak mem-PUBLISH apa pun. Kini:
+          * IP broker & seluruh IP laptop server -> diabaikan;
+          * node terdaftar (devices.json)         -> selalu dipantau;
+          * IP/topik asing                        -> dipantau HANYA bila
+            benar-benar mem-PUBLISH (penyerang/injeksi yang sesungguhnya).
+        """
+        dev = r["device"]
+        if dev == broker_ip() or dev in self._local_ips():
+            return False
+        if dev.startswith("topic:") or dev in self._registry_ips():
+            return True
+        return (r.get("n_publish") or 0) > 0
+
     # ---------------------------------------------------------- thread tshark
     def _tshark_loop(self):
+        """Capture paket jaringan dengan retry terbatas, tanpa fallback metrik MQTT."""
+        failures = 0
         while not self._stop:
             if self._paused or self.tshark_failed or not self.iface:
                 time.sleep(2)
                 continue
             try:
-                proc = tshark_io.open_live(self.iface)
+                cmd = [tshark_io.resolve_tshark(), "-i", str(self.iface), "-s", "0", "-f", "tcp port 1883 and host " + broker_ip(), "-l", "-n", "-o", "tcp.desegment_tcp_streams:TRUE", "-o", "mqtt.default_version:v311", "-T", "fields"]
+                for field in NETWORK_FIELDS:
+                    cmd += ["-e", field]
+                cmd += ["-E", "separator=/t", "-E", "occurrence=a", "-E", "aggregator=,"]
+                proc = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, encoding="utf-8", errors="replace", bufsize=1)
             except Exception as e:
-                _log(f"tshark gagal dimulai ({e.__class__.__name__}) — "
-                     f"lanjut fallback MQTT")
-                self.tshark_failed = True
-                return
+                failures += 1
+                _log(f"tshark gagal dimulai ({type(e).__name__}: {e}); "
+                     f"percobaan {failures}/3. Metrik jaringan tidak tersedia.")
+                if failures >= 3:
+                    self.tshark_failed = True
+                    return
+                time.sleep(3)
+                continue
             with self._proc_lock:
                 self._proc = proc
             self.source = f"tshark:{self.iface}"
             _log(f"Analyzer terintegrasi aktif: tshark capture di '{self.iface}'")
-            agg = tshark_io.WindowAggregator()
+
+            diagnostics = []
+            camera_reader = CameraPayloadReader()
+            got_packets = False
             try:
                 for line in proc.stdout:
                     if self._stop or self._paused:
                         break
-                    pkt = tshark_io.parse_line(line)
+                    pkt = parse_fields(line, camera_reader)
                     if not pkt:
+                        # stderr disatukan ke stdout oleh tshark_io.open_live;
+                        # sebelumnya alasan keluar tshark hilang tanpa log.
+                        msg = line.strip()
+                        if msg and len(diagnostics) < 6:
+                            diagnostics.append(msg[:240])
                         continue
+                    got_packets = True
                     sec = int(pkt["ts"])
-                    if agg.cur_sec is not None and sec != agg.cur_sec:
-                        rows = agg.close()
-                        if rows:
-                            # v8.2: jangan proses langsung — serahkan ke
-                            # _dispatch agar bisa digabung dengan metrik MQTT
-                            # untuk detik yang sama
-                            self._tshark_last_row = time.time()
-                            with self._tq_lock:
-                                self._tq.append(rows)
-                        agg.cur_sec = sec
-                    agg.add(pkt)
+                    # Port 1883 tercapture: MQTT bila dikenali oleh decoder,
+                    # sisanya TCP lainnya (ACK, handshake, dll).
+                    proto = "MQTT" if pkt.get("msgtype") is not None else "TCP lainnya"
+                    with self._protocol_lock:
+                        if self._protocol_windows and self._protocol_windows[-1][0] == sec:
+                            bucket = self._protocol_windows[-1][1]
+                        else:
+                            bucket = {}
+                            self._protocol_windows.append((sec, bucket))
+                        bucket[proto] = bucket.get(proto, 0) + 1
+                        self._protocol_latest = time.time()
+                        cutoff = sec - 900
+                        while self._protocol_windows and self._protocol_windows[0][0] < cutoff:
+                            self._protocol_windows.popleft()
+                    if pkt.get("ip") in self._registry_ips() or pkt.get("dst") in self._registry_ips():
+                        self._tshark_last_row = time.time()
+                    with self._tq_lock:
+                        self._tq.append(pkt)
             except Exception as e:
-                _log(f"loop tshark berhenti: {e}")
+                diagnostics.append(f"Exception saat membaca tshark: {e}")
             finally:
+                if proc.poll() is None:
+                    try:
+                        proc.terminate()
+                    except Exception:
+                        pass
                 try:
-                    proc.terminate()
+                    exit_code = proc.wait(timeout=3)
+                except subprocess.TimeoutExpired:
+                    proc.kill()
+                    exit_code = proc.wait(timeout=3)
                 except Exception:
-                    pass
+                    exit_code = proc.poll()
                 with self._proc_lock:
                     self._proc = None
-            if self._paused:
-                continue                    # ditidurkan arbitrasi -> bangun lagi
-            # mati sendiri (mis. hak akses kurang / interface salah)
-            _log("tshark berhenti sendiri — metrik lanjut via MQTT. "
-                 "Coba jalankan CMD sebagai Administrator / cek MINT_IFACE.")
-            self.tshark_failed = True
-            return
+            if self._paused or self._stop:
+                continue
+            failures = 0 if got_packets else failures + 1
+            info = " | ".join(diagnostics[-4:]) or "tidak ada detail error dari tshark"
+            _log(f"tshark keluar (kode {exit_code}, interface {self.iface}): {info}")
+            if failures >= 3:
+                _log("tshark gagal 3 kali; metrik jaringan tidak tersedia. "
+                     "Cek `tshark -D`, Npcap dan set MINT_IFACE ke nomor interface fisik.")
+                self.tshark_failed = True
+                return
+            _log(f"Mencoba menjalankan tshark lagi ({failures}/3); "
+                 "Tunggu capture aktif kembali.")
+            time.sleep(3)
 
     # ---------------------------------------------------------- thread dispatcher
     def _dispatch(self):
@@ -694,49 +945,46 @@ class IntegratedAnalyzer:
                 self._pend.clear()
                 time.sleep(1)
                 continue
-            # 1) jendela tshark yang sudah tutup -> buffer gabungan
+            # MQTT hanya untuk telemetri; seluruh penghitung jaringan dari capture.
+            self._drain_quietly(q)
             with self._tq_lock:
-                windows = []
                 while self._tq:
-                    windows.append(self._tq.popleft())
-            for rows in windows:
-                for r in rows:
-                    self._merge_pend(r)
-            # 2) pesan MQTT (pelengkap / satu-satunya sumber) -> buffer
-            for _sec, rows in self._mqtt_rows().items():
-                for r in rows:
-                    self._merge_pend(r)
-            # 3) proses detik yang sudah lewat -> deteksi + state.json
+                    pkt = self._tq.popleft()
+                    if pkt["ts"] > self._last_sec:
+                        self._pend.setdefault(pkt["ts"], []).append(pkt)
+                    else:
+                        self._late_packets += 1
+            if self._late_packets and now - self._late_warn_ts >= 30:
+                _log(f"Capture live: {self._late_packets} paket terlambat setelah window ditutup; validasi dengan PCAP sesi.")
+                self._late_packets = 0
+                self._late_warn_ts = now
             with self._proc_lock:
                 tshark_alive = self._proc is not None
-            cutoff = int(now) - 2
-            ready = [x for x in self._pend if x <= cutoff]
-            if ready or self.out.last_window:
-                # detik KOSONG ikut diproses (maks 5 detik ke belakang) agar
-                # tiap node punya titik per detik di InfluxDB/Grafana
-                start = self._last_sec + 1 if self._last_sec else min(ready or [cutoff])
-                secs = sorted(set(ready) | set(range(max(start, cutoff - 5),
-                                                     cutoff + 1)))
-                for sec in secs:
-                    if sec <= self._last_sec:
-                        self._pend.pop(sec, None)
-                        continue
-                    merged = self._pend.pop(sec, {})
-                    rows = [merged[d] for d in sorted(merged)]
+            if not tshark_alive or (self._tshark_last_row and now - self._tshark_last_row > 45):
+                self.source = None
+                self._pend.clear()
+                self._last_sec = 0
+                self.out.hist.clear()
+                self.out.detection_history.clear()
+                self.out.last_window.clear()
+                self.out.first_seen.clear()
+                self.engine.reload_thresholds(_network_thresholds())
+                time.sleep(1)
+                continue
+            reg = _read_json(DEVICES_PATH, {})
+            nodes = {n["ip"]: n for n in reg.get("nodes", []) if n.get("ip")}
+            cutoff = int(now) - 3
+            ready = sorted(x for x in self._pend if x <= cutoff)
+            if ready or self._last_sec:
+                start = self._last_sec + 1 if self._last_sec else ready[0]
+                for sec in range(start, cutoff+1):
+                    packets = self._pend.pop(sec, [])
+                    measured = {r["device"]: metric_row(r) for r in aggregate(packets, nodes=nodes, broker_ip=broker_ip())}
+                    rows = [measured.get(ip, zero_row(sec, ip, self.out.last_window.get(ip, {}).get("mac", "-"))) for ip in nodes if ip in measured or ip in self.out.first_seen]
                     self._last_sec = sec
-                    self.source = (f"tshark:{self.iface}"
-                                   if tshark_alive and self.iface else "mqtt")
-                    self._handle(rows, self.source, sec)
-            # 4) tshark jalan tapi tidak menangkap apa pun -> beri petunjuk
-            if (tshark_alive and not self._blind_warned
-                    and self._last_handle_ts and self._tshark_last_row
-                    and now - self._tshark_last_row > 90
-                    and now - self._last_handle_ts < 10):
-                self._blind_warned = True
-                _log("tshark aktif tetapi belum menangkap paket — metrik tetap "
-                     "jalan dari gabungan MQTT. Bila pcap/Grafana juga kosong, "
-                     "jalankan CMD sebagai Administrator atau set MINT_IFACE "
-                     "(daftar interface: tshark -D).")
+                    if rows:
+                        self.source = f"tshark:{self.iface}"
+                        self._handle(rows, self.source, sec)
             time.sleep(1.0)
 
     # ---------------------------------------------------------- API kecil
@@ -747,12 +995,12 @@ class IntegratedAnalyzer:
             label = "standby — analyzer eksternal sedang jalan"
         elif alive and self.source and self.source.startswith("tshark:"):
             if self._tshark_last_row and time.time() - self._tshark_last_row <= 90:
-                label = f"tshark ({self.source[7:]}) + MQTT digabung — terintegrasi"
+                label = f"tshark ({self.source[7:]}) — paket jaringan"
             else:
                 label = (f"tshark ({self.source[7:]}) belum menangkap paket — "
-                         "metrik dari gabungan MQTT")
-        elif self.source == "mqtt":
-            label = "MQTT langsung (fallback, tanpa tshark)"
+                         "periksa interface Wi-Fi")
+        elif not alive:
+            label = "Tshark tidak aktif; metrik jaringan tidak tersedia"
         else:
             label = "menunggu pesan/data pertama"
         return {"source": self.source, "label": label, "paused": self._paused,
@@ -774,135 +1022,135 @@ INTEGRATED = IntegratedAnalyzer(CACHE)
 
 # ------------------------------------------------ kendali serangan web (v8.1)
 class AttackManager:
-    """Jalankan & awasi scripts/attack_sim.py (S1-S4) dari halaman /serang.
+    """Monitor existing lab scenarios, without creating traffic on the server.
 
-    Serangan dijalankan sebagai subprocess terpisah dari laptop SERVER —
-    menggantikan kebiasaan mengetik perintah di Serial Monitor. Untuk demo
-    dua laptop (penyerang terpisah), tetap pakai CLI attack_sim.py di laptop
-    penyerang agar IP penyerang beda dari server.
+    Fixed lab presets and one bounded camera diagnostic request.
+    Session status is not proof of execution.
     """
-
-    # jaga sinkron dengan skenario di scripts/attack_sim.py
     SKENARIO = {
-        "S1": {"nama": "High-frequency publish (flooding)",
-               "rate": 100, "duration": 60, "target": "iot/suhu"},
-        "S2": {"nama": "Message burst (gelombang 50 pesan)",
-               "rate": 100, "duration": 90, "target": "iot/suhu"},
-        "S3": {"nama": "Payload abnormal / oversized (>200 KB, sesuai proposal)",
-               "rate": 1, "duration": 60, "target": "iot/kamera"},
-        "S4": {"nama": "Multi-device burst (4 topik serentak)",
-               "rate": 50, "duration": 10, "target": None},
+        "S1": {"nama": "High-frequency publish (uji perangkat)", "rate": 12, "duration": 60, "target": "iot/suhu"},
+        "S2": {"nama": "Message burst (uji perangkat)", "rate": None, "duration": 30, "target": "iot/jarak"},
+        "S3": {"nama": "Payload abnormal (transfer tunggal)", "rate": None, "duration": 60, "target": "iot/kamera"},
+        "S4": {"nama": "Multi-device burst (uji perangkat)", "rate": 12, "duration": 10, "target": None},
     }
 
     def __init__(self):
-        self.lock = threading.Lock()
-        self.proc = None
-        self.info = None                    # serangan berjalan / terakhir
-        self.output = deque(maxlen=250)     # baris keluaran attack_sim
-        self.history = []                   # riwayat (maks 50)
-        self._stopped_by_user = False
+        self.lock = threading.RLock()
+        self.info = None
+        self.output = deque(maxlen=250)
+        self.history = []
+        self.last_diag_request = 0
+        self.next_lab_test = 0
+
+    def _sync_diag(self):
+        if not self.info or not self.info.get("request_id"):
+            return
+        ack = CACHE.diag_status
+        if not ack or ack["id"] != self.info["request_id"] or ack["ts"] < self.info["start"]:
+            return
+        state = ack["status"]
+        if state != self.info.get("device_status"):
+            self.info["device_status"] = state
+            self.output.append("Kamera: " + state + "; hasil payload harus diverifikasi dari PCAP.")
+            self.history[0].update(self.info)
+
+    def _finish(self, reason):
+        if not self.info or self.info["status"] != "berjalan":
+            return
+        self.info["elapsed"] = round(time.time() - self.info["start"], 1)
+        self.info["status"] = reason
+        self._sync_diag()
+        if self.info.get("request_id"):
+            self.info["last_line"] = ("Pengamatan selesai; status kamera: " + self.info.get("device_status", "tidak dikonfirmasi") + ". Periksa PCAP; timer bukan bukti transfer.")
+        else:
+            self.info["last_line"] = "Pengamatan selesai. Periksa PCAP dan kondisi perangkat."
+        self.output.append(self.info["last_line"])
+        self.history[0].update(self.info)
+        _log(f"Pengamatan {self.info['kode']}: {reason}")
 
     def running(self):
-        return bool(self.proc and self.proc.poll() is None)
+        with self.lock:
+            if not self.info or self.info["status"] != "berjalan":
+                return False
+            self._sync_diag()
+            if time.time() - self.info["start"] >= self.info["duration"]:
+                self._finish("selesai")
+                return False
+            return True
 
     def start(self, kode, target=None, rate=None, duration=None, size=None):
         with self.lock:
             if self.running():
-                return False, "Serangan masih berjalan — tekan STOP dulu."
+                return False, "Pengamatan masih berjalan — hentikan dulu."
             cfg = self.SKENARIO.get(kode)
             if not cfg:
-                return False, f"Skenario tidak dikenal: {kode}"
-            cmd = [sys.executable,
-                   os.path.join(ROOT, "scripts", "attack_sim.py"), kode,
-                   "--host", str(broker_ip())]
-            if target:
-                cmd += ["--target", target]
-            if rate:
-                cmd += ["--rate", str(int(rate))]
-            if duration:
-                cmd += ["--duration", str(int(duration))]
-            if size:
-                cmd += ["--size", str(int(size))]
-            flags = getattr(subprocess, "CREATE_NO_WINDOW", 0)
-            try:
-                self.proc = subprocess.Popen(
-                    cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
-                    text=True, encoding="utf-8", errors="replace",
-                    cwd=ROOT, creationflags=flags)
-            except OSError as e:
-                return False, f"Gagal menjalankan attack_sim.py: {e}"
+                return False, "Skenario tidak dikenal."
+            reg = _read_json(DEVICES_PATH, {})
+            topics = {n.get("topic") for n in reg.get("nodes", []) if n.get("topic")}
+            target = (target or cfg["target"]) if kode in ("S1", "S2") else cfg["target"]
+            actual_rate = cfg["rate"]
+            if kode in ("S1", "S4") and rate not in (None, ""):
+                try:
+                    actual_rate = int(rate)
+                except (TypeError, ValueError):
+                    return False, "Rate harus berupa bilangan bulat."
+                if not (11 if kode == "S1" else 1) <= actual_rate <= 100:
+                    return False, "Rate di luar profil lab yang diizinkan."
+            if kode != "S4" and target not in topics:
+                return False, "Pilih node yang terdaftar di devices.json."
+            request_id = None
+            started = time.time()
+            if started < self.next_lab_test:
+                return False, "Tunggu masa pemulihan perangkat sebelum uji berikutnya."
+            if kode == "S3":
+                if started - self.last_diag_request < 60:
+                    return False, "Tunggu minimal 60 detik; kamera juga harus pulih."
+                request_id = secrets.token_hex(8)
+                ok, msg = CACHE.request_camera_diag(request_id)
+                if not ok:
+                    return False, msg
+                self.last_diag_request = started
+            else:
+                self.next_lab_test = started + cfg["duration"] + 30
+                ok, msg = CACHE.request_lab_test(kode, target=target, rate=actual_rate)
+                if not ok:
+                    return False, msg
+            self.next_lab_test = started + cfg["duration"] + 30
             self.output.clear()
-            self._stopped_by_user = False
-            self.info = {
-                "kode": kode, "nama": cfg["nama"],
-                "target": target or cfg["target"] or "4 topik node",
-                "rate": rate or cfg["rate"],
-                "duration": duration or cfg["duration"],
-                "size": size, "host": str(broker_ip()),
-                "start": time.time(), "status": "berjalan",
-                # v8.3: waktu SERVER lengkap dgn tanggal utk riwayat — bukan
-                # jam browser (agar konsisten dgn menu Anomali & Dataset)
-                "start_str": time.strftime("%d-%m-%Y %H:%M:%S"),
-                "pid": self.proc.pid, "elapsed": 0,
-            }
+            self.info = {"kode": kode, "nama": cfg["nama"],
+                         "target": "4 node terdaftar" if kode == "S4" else target,
+                         "rate": actual_rate, "duration": cfg["duration"], "size": None,
+                         "start": started, "status": "berjalan", "elapsed": 0,
+                         "request_id": request_id, "device_status": "waiting" if request_id else "unconfirmed",
+                         "start_str": time.strftime("%d-%m-%Y %H:%M:%S")}
             self.history.insert(0, dict(self.info))
             del self.history[50:]
-            _log(f"Serangan {kode} dimulai dari web "
-                 f"(target={self.info['target']}, rate={self.info['rate']}/s, "
-                 f"durasi={self.info['duration']} dtk)")
-            threading.Thread(target=self._pump, daemon=True).start()
-            return True, f"Skenario {kode} dimulai — pantau grafik PPS di Beranda."
+            self.output.append(msg)
+            _log(f"Pengamatan {kode} dimulai (target={self.info['target']})")
+            return True, msg
 
-    def _pump(self):
-        proc = self.proc
-        try:
-            for line in proc.stdout:
-                line = line.rstrip()
-                if line:
-                    self.output.append(line)
-        except Exception:
-            pass
-        code = proc.wait()
-        if self.info:
-            self.info["elapsed"] = round(time.time() - self.info["start"], 1)
-            if self._stopped_by_user:
-                self.info["status"] = "dihentikan"
-            else:
-                self.info["status"] = "selesai" if code == 0 else "gagal"
-            self.info["last_line"] = next(
-                (l for l in reversed(list(self.output))
-                 if "SELESAI" in l or "total" in l.lower()), "")
-            if self.history:
-                self.history[0].update(
-                    {k: self.info[k] for k in
-                     ("elapsed", "status", "last_line") if k in self.info})
-            _log(f"Serangan {self.info['kode']} {self.info['status']} "
-                 f"({self.info['elapsed']} dtk)")
-
-    def stop(self):
+    def stop(self, recover=False):
         with self.lock:
             if not self.running():
-                return False, "Tidak ada serangan yang sedang berjalan."
-            self._stopped_by_user = True
-            try:
-                self.proc.terminate()
-            except Exception:
-                pass
-            if self.info:
-                self.info["status"] = "dihentikan"
-            _log(f"Serangan {self.info['kode'] if self.info else '?'} "
-                 f"dihentikan dari web")
-            return True, "Perintah STOP terkirim."
+                return False, "Tidak ada pengamatan aktif."
+            if recover and self.info["kode"] in ("S1", "S2", "S4"):
+                ok, msg = CACHE.request_normal(self.info["target"])
+                if not ok:
+                    return False, msg
+                self.output.append(msg)
+                self._finish("dihentikan")
+                return True, "Pengamatan dihentikan. " + msg
+            self._finish("dihentikan")
+            return True, "Pengamatan dihentikan. Transfer tunggal S3 yang sudah dimulai tidak dibatalkan; untuk uji lain kembalikan perangkat ke normal secara lokal."
 
     def status(self):
-        run = self.running()
-        info = dict(self.info) if self.info else None
-        if info and run:
-            info["elapsed"] = round(time.time() - info["start"], 1)
-        return {"running": run, "info": info,
-                "output": list(self.output)[-40:],
-                "history": self.history[:20],
-                "skenario": {k: dict(v) for k, v in self.SKENARIO.items()}}
+        with self.lock:
+            run = self.running()
+            info = dict(self.info) if self.info else None
+            if info and run:
+                info["elapsed"] = round(time.time() - info["start"], 1)
+            return {"running": run, "info": info, "output": list(self.output)[-40:],
+                    "history": self.history[:20], "skenario": self.SKENARIO}
 
 
 ATTACK = AttackManager()
@@ -910,28 +1158,15 @@ ATTACK = AttackManager()
 
 # ------------------------------------------------ perekam sesi (v9.2.5)
 class SessionRecorder:
-    """Rekam sesi pengujian berlabel: PCAP + dataset CSV — TANPA tshark.
+    """Rekam paket asli menggunakan tshark; tidak ada mode demo otomatis.
 
-    Sumber data: hook MqttCache (setiap pesan data iot/# yang sampai ke
-    broker). Dua keluaran per sesi:
-      captures/<label>.pcap    — PCAP VALID: paket Ethernet/IP/TCP/MQTT
-                                 tersintesis lengkap dgn checksum, MAC & IP
-                                 node asli dari devices.json — bisa dibuka
-                                 langsung di Wireshark.
-      data/dataset_<label>.csv — metrik window 1 detik, skema SAMA dengan
-                                 dataset_BASE.csv (siap untuk plot_compare.py
-                                 dan threshold_baseline.py).
-
-    Kenapa disintesis? tshark live capture butuh Wireshark terpasang + hak
-    admin + interface yang benar — di laptop uji tanpa Wireshark hasilnya
-    berkas .pcap KOSONG sementara CSV tetap terisi (bug v9.2.1). Dengan
-    sintesis dari sisi broker, PCAP selalu berisi SEMUA pesan yang benar
-    benar diproses sistem — termasuk serangan dari web yang lewat loopback
-    dan tak terlihat NIC fisik.
+    Pesan MQTT dipakai untuk metadata dan baseline deteksi live, sedangkan
+    metrik paket dalam CSV harus berasal dari PCAP asli hasil tshark.
     """
 
-    CSV_COLS = ["ts", "label", "device", "mac", "n_publish", "n_connect",
-                "bytes", "avg_pkt_size", "topics", "retrans", "topic_last"]
+    # Legacy MINT columns remain first for dashboard/plot/calibration compatibility.
+    from pcap_analyzer import COLS as CSV_COLS, export_row
+    export_row = staticmethod(export_row)  # fungsi bukan method terikat
 
     # ------------------------------------------------------------ PCAP util
     @staticmethod
@@ -1002,7 +1237,10 @@ class SessionRecorder:
         self.cache = cache
         self.lock = threading.Lock()
         self.active = None          # dict sesi berjalan
+        self.finishing = False       # stop sedang menyimpan/menganalisis
         self.history = []           # riwayat sesi (maks 30)
+        os.makedirs(os.path.join(ROOT, "captures"), exist_ok=True)
+        os.makedirs(DATA_DIR, exist_ok=True)
         atexit.register(self._atexit)
 
     def _registry(self):
@@ -1027,49 +1265,84 @@ class SessionRecorder:
 
     def start(self, label, durasi=None):
         with self.lock:
-            if self.active:
-                return False, "Masih ada sesi berjalan — hentikan dulu."
+            if self.active or self.finishing:
+                return False, "Masih ada sesi berjalan / hasil sedang disimpan — tunggu sampai selesai."
             if not re.fullmatch(r"[A-Za-z0-9_\-]{1,24}", label or ""):
                 return False, ("Label sesi tidak valid (1-24 karakter: "
                                "huruf/angka/garis bawah). Contoh: BASE, S1, S4.")
             if durasi is not None and not 10 <= durasi <= 7200:
                 return False, "Durasi harus 10-7200 detik."
             pcap, csvp = self._paths(label)
+            # Pengujian PBL wajib merekam paket asli: tshark tidak boleh
+            # digantikan oleh pembuat PCAP sintetis ketika gagal.
+            exe = tshark_io.resolve_tshark()
+            if not exe:
+                return False, ("GAGAL memulai sesi: tshark tidak ditemukan. "
+                               "Instal Wireshark/tshark dan Npcap terlebih dahulu.")
+            iface = _detect_iface()
+            if not iface:
+                return False, ("GAGAL memulai sesi: interface capture tidak ditemukan. "
+                               "Jalankan tshark -D dan atur MINT_IFACE ke interface yang benar.")
+            cmd = [exe, "-i", str(iface), "-f",
+                   "tcp port 1883 and host " + broker_ip(), "-F", "pcap", "-w", pcap, "-q"]
             try:
-                f = open(pcap, "wb")
-                f.write(self._pcap_global_hdr())
-                f.flush()
-            except OSError as e:
-                return False, f"Gagal membuat berkas PCAP: {e}"
+                capture_proc = subprocess.Popen(
+                    cmd, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE)
+                time.sleep(0.5)
+                if capture_proc.poll() is not None:
+                    reason = capture_proc.communicate()[1].decode(
+                        "utf-8", "replace").strip()[-700:]
+                    try: os.remove(pcap)
+                    except OSError: pass
+                    return False, ("GAGAL memulai rekaman tshark "
+                                   f"(kode {capture_proc.returncode}): "
+                                   + (reason or "Periksa izin Npcap dan MINT_IFACE."))
+            except (OSError, ValueError) as exc:
+                try: os.remove(pcap)
+                except OSError: pass
+                return False, f"GAGAL menjalankan tshark: {exc}"
+            # Header CSV disediakan di awal; data paket asli diisi saat STOP.
+            try:
+                with open(csvp, "w", newline="", encoding="utf-8-sig") as csv_init:
+                    csv.writer(csv_init).writerow(self.CSV_COLS)
+            except OSError as exc:
+                capture_proc.terminate()
+                try: capture_proc.communicate(timeout=5)
+                except subprocess.TimeoutExpired:
+                    capture_proc.kill(); capture_proc.communicate()
+                try: os.remove(pcap)
+                except OSError: pass
+                return False, f"GAGAL membuat CSV di {csvp}: {exc}"
+            capture_mode, f = "tshark", None
             reg, t2n = self._registry()
             self.active = {
                 "label": label, "start": time.time(), "durasi": durasi,
                 "start_str": time.strftime("%d-%m-%Y %H:%M:%S"),
                 "pcap": pcap, "csv": csvp, "fh": f,
+                "capture_proc": capture_proc, "capture_mode": capture_mode,
                 "reg": reg, "t2n": t2n,
                 "streams": {},        # dev -> {ip, mac, sport, seq, connect}
                 "windows": {},        # sec -> dev -> {n, bytes, topics, last}
                 "n_msg": 0, "n_bytes": 0, "devices": {},
                 "fake_idx": 0, "stopped": None,
+                "thresholds_at_start": _network_thresholds(),
             }
             self.cache.hooks.append(self._on_msg)
-        _log(f"Sesi rekam '{label}' DIMULAI — PCAP: {os.path.basename(pcap)} "
-             f"(perekam mandiri, tanpa tshark)")
+            expected_session = self.active
+        _log(f"Sesi rekam '{label}' DIMULAI — PCAP: {pcap} "
+             f"(mode {capture_mode}), CSV: {csvp}")
         if durasi:
-            threading.Thread(target=self._auto_stop, args=(durasi,),
+            threading.Thread(target=self._auto_stop, args=(durasi, expected_session),
                              daemon=True).start()
-        return True, (f"Sesi '{label}' mulai direkam — PCAP & CSV terisi "
-                      "otomatis dari trafik broker.")
+        return True, f"Sesi '{label}' dimulai."
 
-    def _auto_stop(self, durasi):
+    def _auto_stop(self, durasi, expected):
         time.sleep(durasi)
-        with self.lock:
-            if self.active and not self.active.get("stopped"):
-                self._stop_locked(auto=True)
+        self._stop_locked(auto=True, expected=expected)
 
     # ---------------------------------------------- hook: dipanggil tiap pesan
     def _on_msg(self, ts, topic, raw):
-        """Tulis satu paket PUBLISH tersintesis + akumulasi window CSV.
+        """Akumulasi pesan MQTT untuk metadata sesi dan baseline.
 
         Dijalankan di thread jaringan paho — harus cepat dan tidak pernah
         melempar exception (pemanggil sudah memakai try/except).
@@ -1077,121 +1350,149 @@ class SessionRecorder:
         sesi = self.active
         if sesi is None or sesi.get("stopped"):
             return
-        reg_map = sesi["t2n"].get(topic)
-        if reg_map:
-            dev = reg_map.get("ip", "?")
-            mac = self._mac_bytes(reg_map.get("mac", ""))
-            ip = dev
-        else:
-            # topik tak terdaftar (indikasi injeksi) -> IP tiruan stabil 10.99.x
-            st = sesi["streams"].get("topic:" + topic)
-            if st is None:
-                sesi["fake_idx"] += 1
-                i = sesi["fake_idx"]
-                ip = f"10.99.99.{i}"
-                mac = bytes((0x02, 0x00, 0x00, 0x99, 0x99, i & 0xFF))
-            else:
-                ip, mac = st["ip"], st["mac"]
-            dev = "topic:" + topic
-        st = sesi["streams"].get(dev)
-        if st is None:
-            st = sesi["streams"][dev] = {
-                "ip": ip, "mac": mac, "sport": 40000 + (len(sesi["streams"]) * 137) % 15000,
-                "seq": 1, "connect": False,
-            }
-        pkts = []
-        if not st["connect"]:                       # satu CONNECT utas realisme
-            st["connect"] = True
-            pkts.append(self._mqtt_connect("mint-" + re.sub(r"\W+", "-", dev)[-20:]))
-        pkts.append(self._mqtt_publish(topic, raw))
-        broker_mac = b"\x02\x00\x00\x00\x00\x01"
-        try:
-            MSS = 1400      # v9.2.6: payload S3 (>200 KB) dipecah per segmen TCP;
-            for pl in pkts:  # dulu 1 paket raksasa -> struct.error (panjang IP > 65535)
-                for off in range(0, len(pl), MSS):
-                    seg = pl[off:off + MSS]
-                    pkt = self._frame(st["mac"], broker_mac, st["ip"],
-                                      broker_ip(), st["sport"], st["seq"], seg)
-                    sesi["fh"].write(struct.pack("<IIII", int(ts),
-                                                 int((ts % 1) * 1e6),
-                                                 len(pkt), len(pkt)) + pkt)
-                    st["seq"] += len(seg)
-            if sesi["n_msg"] % 20 == 0:               # flush berkala: ukuran tumbuh live
-                sesi["fh"].flush()
-        except (OSError, ValueError):
-            pass                                     # disk penuh dll: rekam CSV tetap jalan
-        # window CSV
-        sec = int(ts)
-        w = sesi["windows"].setdefault(sec, {}).setdefault(dev, {
-            "mac": reg_map.get("mac", "-") if reg_map else "-",
-            "n": 0, "bytes": 0, "topics": set(), "last": topic,
-            "connect": 0})
-        w["n"] += 1
-        w["bytes"] += len(raw)
-        w["topics"].add(topic)
-        w["last"] = topic
-        if pkts and w["connect"] == 0 and st["connect"]:
-            w["connect"] = 1                          # CONNECT disintesis utk pesan pertama
+        # Metadata pesan saja: bukan sumber IP, MAC, atau statistik paket.
         sesi["n_msg"] += 1
         sesi["n_bytes"] += len(raw)
+        node = sesi["t2n"].get(topic)
+        dev = node["ip"] if node else "topic:" + topic
         d = sesi["devices"].setdefault(dev, {"n": 0, "bytes": 0})
         d["n"] += 1
         d["bytes"] += len(raw)
 
     # ------------------------------------------------------------ stop + CSV
-    def _stop_locked(self, auto=False):
-        sesi = self.active
-        if not sesi or sesi.get("stopped"):
-            return
-        try:
-            self.cache.hooks.remove(self._on_msg)
-        except ValueError:
-            pass
-        sesi["stopped"] = time.time()
-        try:
-            sesi["fh"].flush()
-            sesi["fh"].close()
-        except OSError:
-            pass
-        # tulis dataset CSV dari jendela terkumpul
+    def _stop_locked(self, auto=False, expected=None):
+        # Lepas status "sedang merekam" SEBELUM analisis tshark yang mungkin lambat.
+        # Jangan memegang self.lock ketika menunggu proses tshark/menulis CSV:
+        # /api/session/status harus tetap responsif selama STOP.
+        with self.lock:
+            sesi = self.active
+            if not sesi or sesi.get("stopped") or self.finishing or (expected is not None and sesi is not expected):
+                return None
+            sesi["stopped"] = time.time()
+            self.finishing = True
+            self.active = None
+            try:
+                self.cache.hooks.remove(self._on_msg)
+            except ValueError:
+                pass
+        if sesi["fh"] is not None:
+            try:
+                sesi["fh"].flush()
+                sesi["fh"].close()
+            except OSError:
+                pass
+        proc = sesi.get("capture_proc")
+        capture_error = None
+        if proc is None:
+            capture_error = "Proses tshark tidak tersedia."
+        else:
+            exited_early = proc.poll() is not None
+            if not exited_early:
+                proc.terminate()
+            try:
+                _, stderr = proc.communicate(timeout=5)
+            except subprocess.TimeoutExpired:
+                proc.kill()
+                _, stderr = proc.communicate()
+                if not exited_early:
+                    capture_error = "tshark tidak berhenti dengan normal."
+            if exited_early:
+                detail = (stderr or b"").decode("utf-8", "replace").strip()[-500:]
+                capture_error = (f"tshark berhenti sebelum STOP (kode {proc.returncode}). "
+                                 + (detail or "Periksa interface/Npcap."))
+        # PCAP adalah satu-satunya sumber statistik jaringan dan label sesi.
+        from pcap_analyzer import analyze as analyze_pcap
+        from pcap_analyzer import label_session, calibrated_for_export
+        pcap_rows = {}
+        begin = int(sesi["start"])
+        finish = max(begin + 1, int(sesi["stopped"]))
+        known_nodes = sesi["reg"].get("nodes", [])
+        if not capture_error:
+            try:
+                pcap_rows = {(r["ts"], r["device"]): r for r in analyze_pcap(sesi["pcap"], sesi["label"])}
+                if not pcap_rows:
+                    raise ValueError("Tidak ada paket ESP32/MQTT yang cocok di PCAP")
+            except Exception as exc:
+                capture_error = "Analisis PCAP gagal: " + str(exc)
+                _log(capture_error)
+        if not capture_error and str(sesi["label"]).upper() == "BASE" and finish - (begin + 1) >= 30:
+            try:
+                base = network_baseline(pcap_rows, known_nodes, begin+1, finish)
+                path = os.path.join(DATA_DIR, "baseline_tshark_BASE.json")
+                with open(path + ".tmp", "w", encoding="utf-8") as bf:
+                    json.dump(base, bf, indent=2)
+                os.replace(path + ".tmp", path)
+            except Exception as e:
+                _log("BASE Tshark gagal: " + str(e))
+        windows = {}
+        for (sec, ip), row in pcap_rows.items():
+            windows.setdefault(sec, {})[ip] = row
+        export_thresholds = sesi.get("thresholds_at_start") or {}
+        export_devices = [n["ip"] for n in known_nodes]
+        binary_export = calibrated_for_export(export_thresholds, export_devices)
+        label_by_time = label_session(windows, export_thresholds,
+            export_devices, begin + 1, max(begin, int(sesi["stopped"]) - 1))
+        def set_detect_label(r):
+            label, reason = label_by_time.get((r["ts"], r["device"]),
+                ("TIDAK_DIKETAHUI", "Threshold belum tersedia" if not sesi.get("thresholds_at_start", {}).get("devices") else "Detik awal/akhir capture tidak penuh"))
+            r["kondisi_traffic"] = label
+            r["keterangan_anomali"] = reason
+
         n_rows = 0
+        excluded_rows = 0
+        write_error = None
         try:
             with open(sesi["csv"], "w", newline="", encoding="utf-8") as f:
                 w = csv.writer(f)
                 w.writerow(self.CSV_COLS)
-                for sec in sorted(sesi["windows"]):
-                    for dev in sorted(sesi["windows"][sec]):
-                        d = sesi["windows"][sec][dev]
-                        w.writerow([sec, sesi["label"], dev, d["mac"], d["n"],
-                                    d["connect"], d["bytes"],
-                                    round(d["bytes"] / d["n"], 1),
-                                    len(d["topics"]), 0, d["last"]])
-                        n_rows += 1
-        except OSError as e:
-            _log(f"Sesi '{sesi['label']}': gagal menulis CSV — {e}")
+                for key in sorted(pcap_rows):
+                    net = pcap_rows[key]
+                    set_detect_label(net)
+                    if binary_export and net["kondisi_traffic"] not in ("NORMAL", "ANOMALI"):
+                        excluded_rows += 1
+                        continue
+                    exported = self.export_row(net)
+                    w.writerow([exported.get(col, "") for col in self.CSV_COLS])
+                    n_rows += 1
+        except Exception as e:
+            write_error = f"Gagal menulis CSV: {type(e).__name__}: {e}"
+            _log(f"Sesi '{sesi['label']}': {write_error}")
+        if write_error and not capture_error:
+            capture_error = write_error
+        if excluded_rows:
+            _log(f"CSV berlabel: {excluded_rows} baris belum dapat dievaluasi tidak diekspor; PCAP asli tetap utuh.")
+        if n_rows == 0 and not capture_error:
+            capture_error = ("Sesi terlalu singkat untuk dataset berlabel; rekam lebih dari 15 detik." if excluded_rows else
+                             "CSV tidak memiliki paket teramati yang cocok; periksa interface/filter tshark.")
         info = self.info_dict(sesi)
-        info.update({"status": "selesai (otomatis)" if auto else "selesai",
-                     "csv_rows": n_rows})
+        info.update({"status": ("GAGAL" if capture_error else
+                                 ("selesai (otomatis)" if auto else "selesai")),
+                     "error": capture_error or "",
+                     "csv_rows": n_rows, "csv_excluded_rows": excluded_rows, "capture_mode": "tshark"})
+        if capture_error:
+            _log(f"Sesi '{sesi['label']}' GAGAL: {capture_error}")
         sesi["final"] = info
-        self.history.insert(0, info)
-        del self.history[30:]
-        self.active = None
+        with self.lock:
+            self.history.insert(0, info)
+            del self.history[30:]
+            self.finishing = False
         _log(f"Sesi rekam '{sesi['label']}' SELESAI: {sesi['n_msg']} pesan, "
              f"PCAP {info['pcap_size']:,} B, CSV {n_rows} baris "
-             f"-> {os.path.basename(sesi['csv'])}")
+             f"-> {sesi['csv']}")
+        return info
 
     def stop(self):
-        with self.lock:
-            if not self.active:
-                return False, "Tidak ada sesi yang sedang merekam."
-            self._stop_locked()
-            return True, (f"Sesi berhenti — {self.history[0]['n_msg']} pesan "
-                          f"rekam. Cek daftar berkas di bawah.")
+        info = self._stop_locked()
+        if not info:
+            return False, "Tidak ada sesi aktif atau hasil sedang disimpan."
+        if info.get("error"):
+            return False, "GAGAL menyimpan sesi: " + info["error"]
+        return True, (f"Sesi berhenti — {info['n_msg']} pesan, "
+                      f"{info['csv_rows']} baris CSV. Cek Berkas Hasil.")
 
     def _atexit(self):
-        with self.lock:
-            if self.active:
-                self._stop_locked()
+        if self.active:
+            self._stop_locked()
 
     # ------------------------------------------------------------ laporan UI
     def info_dict(self, sesi):
@@ -1205,26 +1506,38 @@ class SessionRecorder:
             "pcap_size": pcap_size,
             "pcap_name": os.path.basename(sesi["pcap"]),
             "csv_name": os.path.basename(sesi["csv"]),
+            "pcap_path": sesi["pcap"],
+            "csv_path": sesi["csv"],
+            "capture_mode": sesi.get("capture_mode", "tshark"),
             "devices": {d: {"n": v["n"], "bytes": v["bytes"]}
                         for d, v in sorted(sesi["devices"].items())},
         }
 
     def status(self):
+        # Jika tshark berhenti di tengah sesi, akhiri dengan status GAGAL
+        # (tanpa menunggu operator menekan STOP).
+        ongoing = self.active
+        if ongoing and not ongoing.get("stopped"):
+            proc = ongoing.get("capture_proc")
+            if proc is not None and proc.poll() is not None:
+                self._stop_locked()
         with self.lock:
             run = bool(self.active and not self.active.get("stopped"))
-            out = {"running": run, "info": None,
+            out = {"running": run, "saving": self.finishing, "info": None,
                    "history": [dict(h) for h in self.history[:12]],
-                   "files": self.files()}          # dibaca tanpa lock rekam
-        if run:
-            sesi = self.active
-            info = self.info_dict(sesi)
-            info.update({
-                "elapsed": round(time.time() - sesi["start"], 1),
-                "durasi": sesi["durasi"],
-                "sisa": (round(sesi["durasi"] - (time.time() - sesi["start"]))
-                         if sesi["durasi"] else None),
-            })
-            out["info"] = info
+                   "files": self.files(),
+            "storage_dirs": {"captures": os.path.join(ROOT, "captures"),
+                             "data": DATA_DIR}}  # lokasi folder aplikasi aktif
+            if run and self.active:
+                sesi = self.active
+                info = self.info_dict(sesi)
+                info.update({
+                    "elapsed": round(time.time() - sesi["start"], 1),
+                    "durasi": sesi["durasi"],
+                    "sisa": (round(sesi["durasi"] - (time.time() - sesi["start"]))
+                             if sesi["durasi"] else None),
+                })
+                out["info"] = info
         return out
 
     def files(self):
@@ -1265,15 +1578,18 @@ class PingWatcher:
     Sebelumnya ping berurutan — bila satu node mati/timeout 4 dtk, siklus
     penuh molor >15 dtk sehingga node lain ikut terancam "OFFLINE" padahal
     hidup (kehadiran TTL 15 dtk terlampaui). Kini semua node diping pada
-    saat yang sama, timeout per ping 1,2 dtk, TTL 20 dtk.
+    saat yang sama. Ping setiap 2 dtk, TTL 6 dtk; dua kegagalan
+    berurutan mengalahkan cache lama untuk node yang pernah merespons ping.
 
     Nonaktifkan dengan variabel lingkungan MINT_PING=0.
     """
 
-    def __init__(self, interval=5.0, ttl=20.0):
+    def __init__(self, interval=2.0, ttl=6.0):
         self.interval = interval
         self.ttl = ttl
         self.last_ok = {}          # ip -> ts ping terakhir yang berhasil
+        self.failures = {}         # ip -> jumlah kegagalan berurutan
+        self.last_failed = {}      # ip -> waktu probe gagal terakhir
         self.enabled = os.environ.get("MINT_PING", "1") != "0"
         self._lock = threading.Lock()
         if self.enabled:
@@ -1290,14 +1606,23 @@ class PingWatcher:
         else:
             cmd = ["ping", "-c", "1", "-W", "1", ip]
         try:
-            return subprocess.run(cmd, capture_output=True, timeout=2).returncode == 0
+            result = subprocess.run(cmd, capture_output=True, timeout=2)
+            # Windows dapat mengembalikan kode 0 untuk ICMP unreachable.
+            # TTL=... membuktikan adanya echo reply, bukan pesan dari router.
+            return result.returncode == 0 and bool(re.search(rb"\bttl\s*=\s*\d+", result.stdout, re.I))
         except Exception:
             return False
 
     def _ping_node(self, ip):
-        if self._ping(ip):
-            with self._lock:
+        ok = self._ping(ip)
+        with self._lock:
+            if ok:
                 self.last_ok[ip] = time.time()
+                self.failures[ip] = 0
+                self.last_failed.pop(ip, None)
+            else:
+                self.failures[ip] = self.failures.get(ip, 0) + 1
+                self.last_failed[ip] = time.time()
 
     def _run(self):
         while True:
@@ -1313,6 +1638,11 @@ class PingWatcher:
             except Exception:
                 pass
             time.sleep(self.interval)
+
+    def evidence(self, ip):
+        with self._lock:
+            return (self.last_ok.get(ip), self.failures.get(ip, 0),
+                    self.last_failed.get(ip))
 
     def age(self, ip):
         """Umur (detik) ping berhasil terakhir; None = belum pernah."""
@@ -1390,7 +1720,7 @@ class ServerStats:
                         down = max(0, net.bytes_recv - self._prev_net[2]) / dt
                 self._prev_net = (now, net.bytes_sent, net.bytes_recv)
                 s.update({
-                    "cpu_percent": psutil.cpu_percent(interval=None),
+                    "cpu_percent": psutil.cpu_percent(interval=0.15),
                     "cpu_cores": psutil.cpu_count() or 1,
                     "ram_percent": vm.percent,
                     "ram_used": vm.used, "ram_total": vm.total,
@@ -1477,7 +1807,9 @@ def clear_fails(ip):
 
 @app.after_request
 def security_headers(resp):
-    resp.headers["X-Frame-Options"] = "DENY"
+    # v9.2.6: SAMEORIGIN (bukan DENY) agar menu QoS Analyzer & viewer PDF-nya bisa tampil
+    # di dalam iframe; situs lain tetap TIDAK boleh membingkai dashboard.
+    resp.headers["X-Frame-Options"] = "SAMEORIGIN"
     resp.headers["X-Content-Type-Options"] = "nosniff"
     resp.headers["Referrer-Policy"] = "same-origin"
     if request.path.startswith("/api/"):
@@ -1605,6 +1937,34 @@ def sesi_page():
                            role=session.get("role"), page="sesi")
 
 
+# ------------------------------------------------------------ QoS Analyzer V8
+# v10.0: QoS Analyzer V10 FIXED digabung sebagai Blueprint /qos-app dan ditampilkan
+# lewat menu "QoS Analyzer" (/qos-analyzer). Pemuatan AMAN-GAGAL: bila gagal
+# (mis. openpyxl belum terpasang) dashboard tetap jalan dan menu menampilkan
+# petunjuk perbaikan.
+try:
+    from qos import init_qos, STATUS as QOS_STATUS
+    init_qos(app)
+except Exception as _qe:            # impor paket qos itu sendiri gagal
+    QOS_STATUS = {"ok": False, "peringatan": "",
+                  "pesan": f"Paket QoS gagal dimuat: {_qe.__class__.__name__}: {_qe}",
+                  "detail": "Pastikan folder dashboard/qos/ lengkap, lalu jalankan: "
+                            "pip install -r requirements.txt"}
+if QOS_STATUS.get("ok"):
+    _log("QoS Analyzer V17 aktif — menu QoS Analyzer (/qos-analyzer)")
+else:
+    _log(f"QoS Analyzer TIDAK aktif: {QOS_STATUS.get('pesan')}")
+
+
+@app.route("/qos-analyzer")
+@login_required
+def qos_analyzer_page():
+    """v9.2.6: menu QoS Analyzer (di atas Pengaturan) — QoS Analyzer V8 dalam iframe."""
+    return render_template("qos_analyzer.html", user=session.get("user"),
+                           role=session.get("role"), page="qosanalyzer",
+                           qos=QOS_STATUS)
+
+
 @app.route("/pengaturan")
 @login_required
 def pengaturan_page():
@@ -1625,7 +1985,7 @@ def log_page():
 @app.route("/api/session/start", methods=["POST"])
 @login_required
 def api_session_start():
-    """Mulai merekam sesi berlabel — PCAP + CSV tanpa tshark."""
+    """Mulai merekam sesi berlabel; utamakan capture tshark asli."""
     if not check_csrf():
         return jsonify({"ok": False, "msg": "Token CSRF tidak valid."}), 400
     label = (request.form.get("label") or "").strip()
@@ -1668,24 +2028,66 @@ def api_session_download():
 
 
 # ------------------------------------------------------ API: threshold (v9.2.5)
-_METRIC_LABEL = {"pps": "PPS (pesan/dtk)", "bps": "BPS (byte/dtk)",
-                 "avg_pkt_size": "Rata-rata ukuran payload (byte)"}
+_METRIC_LABEL = {"pps": "PPS (paket/dtk)", "bps": "BPS (byte/dtk)",
+                 "avg_pkt_size": "Ukuran maksimum payload (byte)"}
+
+
+def _current_threshold_status(metrics, dev_thr, global_thr=None, device=None):
+    """Status tampilan = metrik live 15 dtk vs batas SEKARANG.
+
+    Riwayat event ALERT dan masa recovery tetap di engine untuk log/notifikasi.
+    Jangan gunakan status episode lama untuk kolom Pengaturan yang per-metrik.
+    """
+    global_thr = global_thr or {}
+    exceeded = []
+    measured = False
+    for metric in ("pps", "bps", "avg_pkt_size"):
+        if device is not None and not metric_enabled(device, metric):
+            continue
+        entry = dev_thr.get(metric) if isinstance(dev_thr, dict) else None
+        limit = entry.get("threshold") if isinstance(entry, dict) else entry
+        if limit is None:
+            limit = global_thr.get(metric)
+        value = metrics.get(metric)
+        if value is None:
+            continue
+        try:
+            limit = float(limit)
+            value = float(value)
+        except (TypeError, ValueError):
+            continue
+        if limit <= 0:
+            continue
+        measured = True
+        if value > limit:
+            exceeded.append(metric)
+    return ("ALERT" if exceeded else "OK" if measured else "TIDAK_DIKETAHUI", exceeded)
 
 
 @app.route("/api/thresholds")
 @login_required
 def api_thresholds_get():
     """Snapshot threshold utk halaman Pengaturan (+ nilai live per node)."""
-    th = _read_json(THRESHOLDS_PATH, {})
+    th = _network_thresholds()
     state = _read_json(os.path.join(RUN_DIR, "state.json"), None)
     live = {}
-    if state:
+    if state and INTEGRATED._tshark_last_row and time.time()-INTEGRATED._tshark_last_row <= 45 and time.time()-state.get("wall_ts", 0) <= 6:
         for ip, d in state.get("devices", {}).items():
             if ip == broker_ip():
                 continue
-            live[ip] = {"pps": d.get("pps_15s", 0), "bps": d.get("bps_15s", 0),
-                        "avg_pkt_size": d.get("avg_pkt_size_15s", 0),
-                        "status": d.get("status", "OK")}
+            vals = {"pps": d.get("pps_15s"), "bps": d.get("bps_15s"),
+                    "avg_pkt_size": d.get("avg_pkt_size_15s") if d.get("payload_available_15s") else None}
+            st, exceeded = (d.get("window_status", "TIDAK_DIKETAHUI"), d.get("window_alerts", []))
+            if st == "TIDAK_DIKETAHUI":
+                vals = {m: None for m in vals}
+            live[ip] = {**vals, "status": st, "alerts": exceeded}
+    # Broker bukan end-point ESP32: jangan tampilkan threshold broker di UI.
+    # File thresholds.json tetap utuh agar data kalibrasi historis tidak hilang.
+    th = dict(th)
+    th["devices"] = {ip: {k: v for k, v in item.items()
+                           if k != "avg_pkt_size" or metric_enabled(ip, k)}
+                     for ip, item in th.get("devices", {}).items()
+                     if ip != broker_ip() and isinstance(item, dict)}
     return jsonify({"thresholds": th, "live": live,
                     "broker_ip": broker_ip(),
                     "metric_label": _METRIC_LABEL})
@@ -1709,7 +2111,7 @@ def api_thresholds_set():
                         "msg": "Hanya admin yang boleh mengubah threshold."}), 403
     if not check_csrf():
         return jsonify({"ok": False, "msg": "Token CSRF tidak valid."}), 400
-    th = _read_json(THRESHOLDS_PATH, {})
+    th = _network_thresholds()
     if not isinstance(th.get("devices"), dict):
         th["devices"] = {}
     changed, rejected = [], []
@@ -1718,7 +2120,12 @@ def api_thresholds_set():
         if not m or key == "_csrf":
             continue
         ip = m.group(1).replace("-", ".")
+        if ip == broker_ip():
+            continue  # broker bukan ESP32
         metric = m.group(2)
+        if not metric_enabled(ip, metric):
+            rejected.append(f"{ip}: threshold payload hanya untuk kamera")
+            continue
         try:
             v = float(val)
         except (TypeError, ValueError):
@@ -1739,6 +2146,7 @@ def api_thresholds_set():
     if not changed:
         return jsonify({"ok": False,
                         "msg": "; ".join(rejected) or "Tidak ada perubahan valid."}), 400
+    th["metric_source"] = NETWORK_SOURCE
     th["manual"] = True
     th["manual_ts"] = time.strftime("%Y-%m-%d %H:%M:%S")
     try:
@@ -1749,8 +2157,7 @@ def api_thresholds_set():
     # terapkan LANGSUNG ke engine yang sedang berjalan (tanpa restart)
     INTEGRATED.engine.reload_thresholds(th)
     _log("Threshold diubah dari Pengaturan (live): " + "; ".join(changed))
-    msg = ("Tersimpan & langsung berlaku — indikator dashboard (status, garis "
-           "threshold grafik, warna node) menyusul dalam 1-2 detik.")
+    msg = "Threshold tersimpan dan aktif."
     if rejected:
         msg += " Ditolak: " + "; ".join(rejected)
     return jsonify({"ok": True, "msg": msg, "changed": changed})
@@ -1759,21 +2166,21 @@ def api_thresholds_set():
 @app.route("/api/thresholds/reset", methods=["POST"])
 @login_required
 def api_thresholds_reset():
-    """Kembalikan threshold hasil kalibrasi dataset_BASE.csv (median+3MAD)."""
+    """Kalibrasi µ + 3σ dari BASE Tshark dengan window rolling 15 detik."""
     if session.get("role") != "admin":
         return jsonify({"ok": False,
                         "msg": "Hanya admin yang boleh mengkalibrasi ulang."}), 403
     if not check_csrf():
         return jsonify({"ok": False, "msg": "Token CSRF tidak valid."}), 400
-    base_csv = os.path.join(DATA_DIR, "dataset_BASE.csv")
-    if not os.path.isfile(base_csv):
+    base_file = os.path.join(DATA_DIR, "baseline_tshark_BASE.json")
+    if not os.path.isfile(base_file):
         return jsonify({"ok": False,
-                        "msg": "data/dataset_BASE.csv tidak ditemukan — "
-                               "rekam sesi BASE dulu di menu Sesi & Dataset."}), 404
+                        "msg": "Kalibrasi µ+3σ memerlukan BASE baru. "
+                               "Rekam BASE normal 2–5 menit, lalu pilih STOP & SIMPAN dan Kalibrasi dari BASE."}), 404
     try:
         sys.path.insert(0, os.path.join(ROOT, "analyzer"))
         import threshold_baseline
-        th = threshold_baseline.compute([base_csv])
+        th = threshold_baseline.compute([base_file])
     except Exception as e:
         return jsonify({"ok": False,
                         "msg": f"Kalibrasi gagal ({e.__class__.__name__}: {e}) — "
@@ -1784,10 +2191,9 @@ def api_thresholds_reset():
     except OSError as e:
         return jsonify({"ok": False, "msg": f"Gagal menulis thresholds.json: {e}"}), 500
     INTEGRATED.engine.reload_thresholds(th)
-    _log("Threshold dikalibrasi ulang dari dataset_BASE.csv (median+3*1.4826*MAD)")
+    _log("9 threshold (4 PPS, 4 BPS, 1 payload kamera) dihitung dari BASE (mean+3*std)")
     return jsonify({"ok": True,
-                    "msg": "Threshold dikalibrasi ulang dari dataset_BASE.csv "
-                           "dan langsung berlaku."})
+                    "msg": "Kalibrasi BASE selesai. Sembilan threshold aktif."})
 
 
 # ------------------------------------------------------ API: log sistem (v9.2.5)
@@ -1849,37 +2255,65 @@ def _readings_view(entry):
     return out
 
 
-def _presence(ip, reg_node, topic, state_dev, state_age):
-    """Status kehadiran node: (kondisi, sumber bukti).
+def _telemetry_grace(reg_node):
+    iv = reg_node.get("interval_s") or 0
+    return max(2.5 * iv, 15.0) if iv else 45.0
 
-    Urutan bukti: LWT/status topik -> ping ICMP -> pesan MQTT terakhir ->
-    trafik yang dilihat analyzer. Tidak ada bukti segar = OFFLINE.
-    """
+
+def _presence(ip, reg_node, topic, state_dev, state_age):
+    """Kehadiran perangkat; cache lama tidak mengalahkan probe gagal."""
     now = time.time()
-    # 1) LWT / topik status (paling otoritatif utk status MQTT)
     st = CACHE.status_of(topic) if topic else None
     entry = CACHE.by_topic(topic) if topic else None
-    if st and st[0] == "OFFLINE":
-        # pesan sensor yang lebih baru dari LWT = sudah sambung lagi
-        if not (entry and entry["ts"] > st[1]):
-            return "OFFLINE", "lwt"
-    # 2) ping ICMP (interval 5 dtk, dianggap hidup <= 15 dtk)
+    if st and st[0] == "OFFLINE" and not (entry and entry["ts"] > st[1]):
+        return "OFFLINE", "lwt"
+    fresh_mqtt = bool(entry and 0 <= now - entry["ts"] <= _telemetry_grace(reg_node))
     if PINGER.enabled:
-        a = PINGER.age(ip)
-        if a is not None and 0 <= a <= PINGER.ttl:
+        last_ok, failures, last_failed = PINGER.evidence(ip)
+        if last_ok is not None and failures >= 2:
+            # Jika ICMP tiba-tiba gagal tetapi telemetri benar-benar baru
+            # diterima setelah probe, perangkat masih dapat berkomunikasi.
+            if fresh_mqtt and last_failed is not None and entry["ts"] > last_failed:
+                return "ONLINE", "mqtt"
+            return "OFFLINE", "ping"
+        if last_ok is not None and 0 <= now - last_ok <= PINGER.ttl:
             return "ONLINE", "ping"
-    # 3) umur pesan MQTT terakhir (grace mengikuti interval publish node)
-    if entry:
-        iv = reg_node.get("interval_s") or 0
-        grace = max(2.5 * iv, 15.0) if iv else 45.0
-        if 0 <= now - entry["ts"] <= grace:
-            return "ONLINE", "mqtt"
-    # 4) trafik dilihat analyzer (state.json segar + last_seen baru)
-    if state_age is not None and 0 <= state_age <= 6 and state_dev:
+    if fresh_mqtt:
+        return "ONLINE", "mqtt"
+    # Untuk node terdaftar, trafik TCP dua arah bukan bukti kehadiran:
+    # broker bisa masih mengirim ulang paket ke perangkat yang sudah mati.
+    if not reg_node and state_age is not None and 0 <= state_age <= 6 and state_dev:
         ls = state_dev.get("last_seen")
-        if ls and 0 <= now - ls <= 30:
+        if ls and 0 <= now - ls <= 6:
             return "ONLINE", "trafik"
     return "OFFLINE", None
+
+
+def _fresh_telemetry(entry, presence, reg_node, now):
+    return entry if (presence == "ONLINE" and entry and
+                     0 <= now - entry["ts"] <= _telemetry_grace(reg_node)) else None
+
+
+
+def _live_protocol_distribution():
+    """Statistik protokol dari tshark live, rolling 15 menit (bukan dataset CSV)."""
+    source = INTEGRATED
+    with source._protocol_lock:
+        now = int(time.time())
+        cutoff = now - 900
+        while source._protocol_windows and source._protocol_windows[0][0] < cutoff:
+            source._protocol_windows.popleft()
+        counts = {}
+        for _sec, bucket in source._protocol_windows:
+            for proto, n in bucket.items():
+                counts[proto] = counts.get(proto, 0) + n
+        latest = source._protocol_latest
+    return {
+        "counts": counts,
+        "total": sum(counts.values()),
+        "source": "tshark live" if latest and now - latest <= 90 else "menunggu paket tshark",
+        "window_seconds": 900,
+    }
 
 
 @app.route("/api/state")
@@ -1887,7 +2321,7 @@ def _presence(ip, reg_node, topic, state_dev, state_age):
 def api_state():
     state = _read_json(os.path.join(RUN_DIR, "state.json"), None)
     alerts = _tail_alerts(os.path.join(RUN_DIR, "alerts.jsonl"))
-    thresholds = _read_json(THRESHOLDS_PATH, {})
+    thresholds = _network_thresholds()
     reg = _read_json(DEVICES_PATH, {})
     reg_by_ip = {n["ip"]: n for n in reg.get("nodes", [])}
     reg_by_topic = {n.get("topic"): n for n in reg.get("nodes", []) if n.get("topic")}
@@ -1896,7 +2330,9 @@ def api_state():
     # (yang memakai waktu maya) tetap dinilai benar oleh dashboard
     wall = (state.get("wall_ts") or state.get("updated_ts")) if state else None
     state_age = (now - wall) if wall else None
-    analyzer_active = bool(state_age is not None and 0 <= state_age <= 6)
+    analyzer_active = bool(state_age is not None and 0 <= state_age <= 6 and str(state.get("source", "")).startswith("tshark:") and INTEGRATED._tshark_last_row and now - INTEGRATED._tshark_last_row <= 45)
+    if not analyzer_active:
+        state = None
 
     # gabungkan: node terdaftar + perangkat yang terlihat di trafik analyzer
     seen = dict(state.get("devices", {})) if state else {}
@@ -1905,6 +2341,11 @@ def api_state():
     seen.pop(broker_ip(), None)
     ips = [ip for ip in dict.fromkeys(list(reg_by_ip) + list(seen))
            if ip != broker_ip()]
+    # v9.2.6: perangkat TAK TERDAFTAR yang sudah >5 menit tak terlihat
+    # dilepas dari tampilan (dulu menempel sampai dashboard di-restart)
+    ips = [ip for ip in ips
+           if ip in reg_by_ip
+           or now - (seen.get(ip, {}).get("last_seen") or 0) <= 300]
 
     nodes = {}
     for ip in ips:
@@ -1915,6 +2356,15 @@ def api_state():
         presence, psrc = _presence(ip, r, topic, s, state_age)
         entry = CACHE.by_topic(topic) if topic != "-" else None
         ph = CACHE.photo(topic) if topic != "-" else None
+        live_entry = _fresh_telemetry(entry, presence, r, now)
+        live_photo = _fresh_telemetry(ph, presence, r, now)
+        live_vals = {"pps": s.get("pps_15s"), "bps": s.get("bps_15s"),
+                     "avg_pkt_size": s.get("avg_pkt_size_15s")}
+        # Status window yang sama dengan CSV dan InfluxDB; episode notifikasi terpisah.
+        live_status = s.get("window_status", "TIDAK_DIKETAHUI")
+        live_exceeded = s.get("window_alerts", [])
+        if not analyzer_active or not thresholds:
+            live_status, live_exceeded = "TIDAK_DIKETAHUI", []
         nodes[ip] = {
             "registered": ip in reg_by_ip or bool(r),
             "name": r.get("name", ip),
@@ -1924,10 +2374,10 @@ def api_state():
             "interval_s": r.get("interval_s"),
             "ip": ip, "mac": s.get("mac", "-"),
             "topic": topic,
-            "status": s.get("status", "OFFLINE"),
+            "status": live_status,
             "presence": presence, "presence_src": psrc,
             "last_msg_age": int(now - entry["ts"]) if entry else None,
-            "alerts": s.get("alerts", []),
+            "alerts": live_exceeded,
             "pps": s.get("pps", 0), "bps": s.get("bps", 0),
             "avg_pkt_size": s.get("avg_pkt_size", 0),
             "pps_2m": s.get("pps_2m", 0), "bps_2m": s.get("bps_2m", 0),
@@ -1936,23 +2386,30 @@ def api_state():
             # terlihat 1-2 dtk, bukan ~30 dtk seperti rata-rata 2 menit)
             "pps_15s": s.get("pps_15s", 0), "bps_15s": s.get("bps_15s", 0),
             "avg_pkt_size_15s": s.get("avg_pkt_size_15s", 0),
+            "payload_available_15s": bool(s.get("payload_available_15s")),
+            "last_payload_size": s.get("last_payload_size"),
+            "last_payload_age": max(0, int(now - s["last_payload_ts"])) if s.get("last_payload_ts") else None,
             "last_seen": s.get("last_seen"),
             "first_seen": s.get("first_seen"),
             "total_publish": s.get("total_publish", 0),
             "thresholds": {m: v["threshold"] for m, v in thr_dev.items()
-                           if isinstance(v, dict)},
-            "readings": _readings_view(entry),
-            "photo": ({"age": int(now - ph["ts"]), "size": ph["size"],
-                       "count": ph["count"]} if ph else None),
-            "photo_history": CACHE.photo_history(topic) if topic != "-" else [],
+                           if isinstance(v, dict) and "threshold" in v and metric_enabled(ip, m)},
+            "readings": _readings_view(live_entry),
+            "photo": ({"age": int(now - live_photo["ts"]), "size": live_photo["size"],
+                       "count": live_photo["count"]} if live_photo else None),
+            "photo_history": CACHE.photo_history(topic) if live_photo else [],
             "events": [a for a in reversed(alerts) if a["device"] == ip][-5:],
         }
 
     # topik MQTT aktif yang tidak terdaftar di devices.json (indikasi injeksi)
     reg_topics = set(reg_by_topic)
-    for topic, entry in CACHE.latest.items():
+    for topic, entry in list(CACHE.latest.items()):
+        if topic == "iot/cmd" or topic.startswith("iot/cmd/"):
+            continue
         if topic in reg_topics:
             continue        # topik terdaftar sudah diproses lewat registry IP
+        if now - entry["ts"] > 300:
+            continue        # topik asing sudah senyap >5 menit: sembunyikan
         ph = CACHE.photo(topic)
         key = f"topic:{topic}"
         live = {
@@ -1963,10 +2420,10 @@ def api_state():
                           else "OFFLINE"),
             "presence_src": "mqtt",
             "last_msg_age": int(now - entry["ts"]),
-            "readings": _readings_view(entry),
+            "readings": _readings_view(entry) if 0 <= now - entry["ts"] <= 45 else None,
             "photo": ({"age": int(now - ph["ts"]), "size": ph["size"],
-                       "count": ph["count"]} if ph else None),
-            "photo_history": CACHE.photo_history(topic),
+                       "count": ph["count"]} if ph and 0 <= now - ph["ts"] <= 45 and 0 <= now - entry["ts"] <= 45 else None),
+            "photo_history": CACHE.photo_history(topic) if ph and 0 <= now - ph["ts"] <= 45 and 0 <= now - entry["ts"] <= 45 else [],
         }
         if key in nodes:
             # perangkat topik ini sudah punya entri dari metrik analyzer
@@ -1986,14 +2443,19 @@ def api_state():
         }
 
     system = "MENUNGGU DATA"
-    if state and state_age is not None and 0 <= state_age <= 10:
-        n_alert = sum(1 for n in nodes.values() if n["status"] == "ALERT")
-        system = "SERANGAN TERDETEKSI" if n_alert else "NORMAL"
+    if analyzer_active and thresholds:
+        statuses = [n["status"] for n in nodes.values() if n["registered"]]
+        if "ALERT" in statuses:
+            system = "ANOMALI TERDETEKSI"
+        elif statuses and all(v == "OK" for v in statuses):
+            system = "NORMAL"
     n_online = sum(1 for n in nodes.values() if n["presence"] == "ONLINE")
 
     return jsonify({
         "updated": state.get("updated") if state else None,
         "updated_ts": int(wall) if wall else 0,
+        "traffic_history": state.get("traffic_history", []) if state else [],
+        "detection_history": state.get("detection_history", []) if state else [],
         "system": system,
         "analyzer_active": analyzer_active,
         "metric_source": INTEGRATED.describe(),
@@ -2022,8 +2484,9 @@ def api_state():
         },
         "nodes": nodes,
         "alerts": [a for a in alerts if a.get("kind") == "ALERT"][-50:],
-        "scenario": _infer_scenario(alerts),
-        "thresholds_ready": bool(thresholds.get("generated")),
+        "scenario": (ATTACK.info.get("kode") if ATTACK.running() and ATTACK.info else None),
+        "protocol_distribution": _live_protocol_distribution(),
+        "thresholds_ready": bool(thresholds.get("devices")),
         "user": session.get("user"),
     })
 
@@ -2297,35 +2760,17 @@ def api_telegram_config():
 @app.route("/api/attack/start", methods=["POST"])
 @login_required
 def api_attack_start():
-    """Mulai skenario serangan S1-S4 dari web (subprocess attack_sim.py)."""
+    """Ajukan uji perangkat fisik dengan profil lab tetap, tanpa simulator lokal."""
     if not check_csrf():
         return jsonify({"ok": False, "msg": "Token CSRF tidak valid."}), 400
-    f = request.form
-    kode = (f.get("kode") or "").strip().upper()
-    target = (f.get("target") or "").strip() or None
-    if target and not re.fullmatch(r"[A-Za-z0-9_\-+/]+", target):
-        return jsonify({"ok": False, "msg": "Topik target tidak valid."}), 400
-    try:
-        rate = int(f.get("rate") or 0) or None
-        duration = int(f.get("duration") or 0) or None
-        size = int(f.get("size") or 0) or None
-    except ValueError:
-        return jsonify({"ok": False,
-                        "msg": "Rate/durasi/ukuran harus berupa angka."}), 400
-    if rate is not None and not 1 <= rate <= 500:
-        return jsonify({"ok": False,
-                        "msg": "Rate harus 1-500 pesan/detik."}), 400
-    if duration is not None and not 5 <= duration <= 600:
-        return jsonify({"ok": False, "msg": "Durasi harus 5-600 detik."}), 400
-    if size is not None and not 1 <= size <= 512:
-        return jsonify({"ok": False,
-                        "msg": "Ukuran payload 1-512 KB (>200 KB sesuai proposal)."}), 400
-    # parameter ukuran payload hanya berlaku utk skenario S3 (payload besar)
-    if kode != "S3":
-        size = None
-    ok, msg = ATTACK.start(kode, target=target, rate=rate,
-                           duration=duration, size=size)
-    return jsonify({"ok": ok, "msg": msg})
+    kode = (request.form.get("kode") or "").strip().upper()
+    target = (request.form.get("target") or "").strip() or None
+    if session.get("role") != "admin":
+        return jsonify({"ok": False, "msg": "Kontrol uji hanya untuk admin lab."}), 403
+    if request.remote_addr not in ("127.0.0.1", "::1", "192.168.7.101"):
+        return jsonify({"ok": False, "msg": "Buka dashboard dari komputer server lab."}), 403
+    ok, msg = ATTACK.start(kode, target=target, rate=request.form.get("rate"))
+    return jsonify({"ok": ok, "msg": msg}), (200 if ok else 400)
 
 
 @app.route("/api/attack/stop", methods=["POST"])
@@ -2333,7 +2778,9 @@ def api_attack_start():
 def api_attack_stop():
     if not check_csrf():
         return jsonify({"ok": False, "msg": "Token CSRF tidak valid."}), 400
-    ok, msg = ATTACK.stop()
+    if session.get("role") != "admin":
+        return jsonify({"ok": False, "msg": "Kontrol uji hanya untuk admin lab."}), 403
+    ok, msg = ATTACK.stop(recover=True)
     return jsonify({"ok": ok, "msg": msg})
 
 
@@ -2435,9 +2882,9 @@ if __name__ == "__main__":
     args = ap.parse_args()
     _log("MINT dashboard v9.2.5 dimulai (login: admin / mintadmin)")
     print(f"MINT dashboard v9.2.5 -> http://localhost:{args.port}  (Ctrl+C untuk berhenti)")
-    print("Analyzer terintegrasi AKTIF — metrik tshark + MQTT digabung "
+    print("Analyzer terintegrasi AKTIF — metrik jaringan Tshark "
           "(serangan web pasti terlihat di grafik/anomali).")
-    print("Halaman: / Beranda | /nodes Node | /pps Grafik PPS | /anomali Anomali"
+    print("Halaman: / Beranda | /nodes Node | /pps Grafik Traffic | /anomali Anomali"
           " | /serang Serangan | /sesi Sesi Rekam | /server | /log Log |"
           " /pengaturan | /bantuan")
     print("Kelola akun: python dashboard/add_user.py | ganti sandi: menu Pengaturan")

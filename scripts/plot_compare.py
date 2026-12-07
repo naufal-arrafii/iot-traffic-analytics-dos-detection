@@ -41,17 +41,29 @@ def main():
         frames.append(df)
     data = pd.concat(frames, ignore_index=True)
 
-    if "ts" not in data.columns or "n_publish" not in data.columns:
-        print("[!] format CSV tidak dikenali (harus keluaran pcap_analyzer.py)")
+    if "n_publish" not in data.columns and "packet_rate" in data.columns:
+        data["n_publish"] = pd.to_numeric(data["packet_rate"], errors="coerce").fillna(0)
+    if "bytes" not in data.columns and "byte_count" in data.columns:
+        data["bytes"] = pd.to_numeric(data["byte_count"], errors="coerce").fillna(0)
+    if "label" not in data.columns and "scenario" in data.columns:
+        data["label"] = data["scenario"]
+    if "n_publish" not in data.columns or "bytes" not in data.columns:
+        print("[!] format CSV tidak dikenali")
         sys.exit(1)
-
-    data["ts"] = pd.to_numeric(data["ts"], errors="coerce")
-    data = data.dropna(subset=["ts"])
+    if "waktu" in data.columns and data["waktu"].notna().any():
+        parsed = pd.to_datetime(data["waktu"], format="%d-%m-%Y %H:%M:%S", errors="coerce")
+        data["_waktu_plot"] = parsed.astype("int64").where(parsed.notna(), pd.NA) / 1e9
+    elif "ts" in data.columns:  # CSV versi lama masih didukung
+        data["_waktu_plot"] = pd.to_numeric(data["ts"], errors="coerce")
+    else:
+        print("[!] dataset harus memiliki kolom waktu")
+        sys.exit(1)
+    data = data.dropna(subset=["_waktu_plot"])
     if data.empty:
-        print("[!] tidak ada baris data")
+        print("[!] tidak ada baris data dengan waktu valid")
         sys.exit(1)
-    t0 = data["ts"].min()
-    data["detik"] = (data["ts"] - t0).astype(int)
+    t0 = data["_waktu_plot"].min()
+    data["detik"] = (data["_waktu_plot"] - t0).astype(int)
 
     keys = data.groupby(["device", "label"]).size().reset_index()[["device", "label"]]
     if len(keys) == 0:

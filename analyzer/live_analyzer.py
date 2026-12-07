@@ -159,21 +159,25 @@ class InfluxWriter:
                  .field("bps", int(d.get("bps", 0)))
                  .field("avg_pkt_size", float(d.get("avg_pkt_size") or 0))
                  .field("topics", int(d.get("topics", 0)))
-                 .field("pps_15s", float(d.get("pps_15s", 0)))
-                 .field("bps_15s", float(d.get("bps_15s", 0)))
-                 .field("avg_pkt_size_15s", float(d.get("avg_pkt_size_15s", 0)))
                  .field("pps_2m", float(d.get("pps_2m", 0)))
                  .field("bps_2m", float(d.get("bps_2m", 0)))
                  .field("alert", 1 if d.get("status") == "ALERT" else 0)
+                 .field("window_status", {"OK": 0, "ALERT": 2}.get(d.get("window_status"), 1))
                  .field("total_publish", int(d.get("total_publish", 0))))
+            if d.get("window_status") in ("OK", "ALERT"):
+                p = p.field("pps_15s", float(d.get("pps_15s", 0))).field("bps_15s", float(d.get("bps_15s", 0)))
+                if d.get("payload_available_15s"):
+                    p = p.field("avg_pkt_size_15s", float(d.get("avg_pkt_size_15s", 0)))
             for metric in ("pps", "bps", "avg_pkt_size"):
                 thr = engine.threshold_for(ip, metric) if engine else None
                 if thr:
                     live = float(d.get(metric + "_15s", 0))
-                    p = (p.field("thr_" + metric, float(thr))
-                         .field("ratio_" + metric, round(live / float(thr), 4)))
-                base = ((engine.thresholds.get("devices", {}).get(ip, {})
-                         .get(metric, {})) if engine else {}).get("median")
+                    p = p.field("thr_" + metric, float(thr))
+                    if d.get("window_status") in ("OK", "ALERT") and (metric != "avg_pkt_size" or live > 0):
+                        p = p.field("ratio_" + metric, round(live / float(thr), 4))
+                baseline_entry = ((engine.thresholds.get("devices", {}).get(ip, {})
+                                   .get(metric, {})) if engine else {})
+                base = baseline_entry.get("mean", baseline_entry.get("median"))
                 if base is not None:
                     p = p.field("base_" + metric, float(base))
             self._put(p.time(ts_ns, self.WritePrecision.NS))
@@ -231,6 +235,7 @@ class Output:
         self.last_window = {}
         self.first_seen = {}     # ip -> ts pertama terlihat (sejak analyzer start)
         self.totals = {}         # ip -> total PUBLISH kumulatif
+        self.detection_history = {}  # observed rolling windows, not browser estimates
         self.hist = {}           # ip -> [(ts, n_publish, bytes)] jendela 2 mnt terakhir
         self._warn_ts = 0.0      # throttle peringatan berkas terkunci (v9.1)
 
@@ -316,33 +321,47 @@ class Output:
             b15 = sum(x[2] for x in h15)
             r15 = {"pps_15s": round(n15 / span15, 2),
                    "bps_15s": int(b15 / span15),
-                   "avg_pkt_size_15s": round(b15 / n15, 1) if n15 else 0}
+                   "avg_pkt_size_15s": max((x[4] for x in h15), default=0)}
             span = min(120.0, age)
             n = sum(x[1] for x in h)
             b = sum(x[2] for x in h)
             out[ip] = {**r15,
                        "pps_2m": round(n / span, 2),
                        "bps_2m": int(b / span),
-                       "avg_pkt_size_2m": round(b / n, 1) if n else 0}
+                       "avg_pkt_size_2m": max((x[4] for x in h), default=0)}
         return out
 
     def write_state(self, ts, rows):
         for r in rows:
             h = self.hist.setdefault(r["device"], [])
-            h.append((r["ts"], r["n_publish"], r["bytes"]))
+            h.append((r["ts"], r["n_publish"], r["bytes"],
+                      r.get("payload_count", 0), r.get("payload_max", 0)))
             self.first_seen.setdefault(r["device"], r["ts"])
         roll = self._rolling(ts)
         devices = {}
         for r in rows:
             status, alerts = self.engine.device_status(r["device"])
+            window_status, window_alerts = self.engine.window_status(r["device"], ts)
+            # Setelah kalibrasi ulang, detektor mulai window baru. Jangan tampilkan
+            # rata-rata lama sebagai nilai pembanding threshold saat ini.
+            roll.setdefault(r["device"], {}).update({m + "_15s": v for m, v in self.engine.evaluated_values(r["device"]).items()})
+            prev = self.last_window.get(r["device"], {})
+            last_payload = prev.get("last_payload_size")
+            last_payload_ts = prev.get("last_payload_ts")
+            if r.get("payload_count", 0):
+                last_payload = r.get("payload_max")
+                last_payload_ts = r["ts"]
             self.first_seen.setdefault(r["device"], r["ts"])
             self.totals[r["device"]] = self.totals.get(r["device"], 0) + r["n_publish"]
             devices[r["device"]] = {
                 "mac": r["mac"], "topic_last": r.get("topic_last", "-"),
                 "pps": r["n_publish"], "bps": r["bytes"],
                 "avg_pkt_size": r.get("avg_pkt_size") or 0,
+                "payload_available_15s": self.engine.payload_available(r["device"]),
+                "last_payload_size": last_payload, "last_payload_ts": last_payload_ts,
                 "topics": r.get("topics") or 0,
-                "status": status, "alerts": alerts, "last_seen": r["ts"],
+                "status": status, "alerts": alerts,
+                "window_status": window_status, "window_alerts": window_alerts, "last_seen": (r["ts"] if r["n_publish"] else self.last_window.get(r["device"], {}).get("last_seen", r["ts"])),
                 "first_seen": self.first_seen[r["device"]],
                 "total_publish": self.totals[r["device"]],
                 **roll.get(r["device"], {"pps_2m": 0, "bps_2m": 0,
@@ -365,7 +384,24 @@ class Output:
                                           "pps_15s": 0, "bps_15s": 0,
                                           "avg_pkt_size_15s": 0}))
                 devices[ip] = prev
+        # Riwayat aktual window 1 detik untuk grafik; tidak mengubah detektor.
+        recent = {}
+        for ip, samples in self.hist.items():
+            for sec, count, volume, payload_count, payload_max in samples:
+                if ts - 89 <= sec <= ts:
+                    recent.setdefault(int(sec), {})[ip] = {
+                        "pps": count, "bps": volume,
+                        "avg": payload_max if payload_count else 0,
+                    }
+        self.detection_history[int(ts)] = {
+            ip: {"pps": d["pps_15s"], "bps": d["bps_15s"],
+                 "avg": d["avg_pkt_size_15s"] if d.get("payload_available_15s") else None}
+            for ip, d in devices.items() if d.get("window_status") in ("OK", "ALERT")
+        }
+        self.detection_history = {sec: d for sec, d in self.detection_history.items() if ts - 89 <= sec <= ts}
         state = {
+            "detection_history": [{"t": sec, "nodes": d} for sec, d in sorted(self.detection_history.items())],
+            "traffic_history": [{"t": sec, "nodes": recent[sec]} for sec in sorted(recent)],
             "updated": time.strftime("%Y-%m-%d %H:%M:%S", time.localtime(ts)),
             "updated_ts": int(ts), "source": self.source,
             # kesegaran jam dinding: dipakai dashboard menilai analyzer aktif/
@@ -426,8 +462,8 @@ class Output:
         """Catat SETIAP window yang melampaui threshold ke anomaly_windows.csv.
 
         Berbeda dari alerts.jsonl (satu event per episode), berkas ini menyimpan
-        semua window 1-detik yang nilainya > threshold — siap diunduh sebagai
-        dataset anomali dari menu 'Anomali & Dataset' di dashboard.
+        semua pengamatan yang melampaui threshold sesuai nilai 15 detik pada
+        mesin deteksi. Baris mentah tetap disimpan sebagai informasi sumber.
         Parameter serangan (v8.2): kode skenario uji web yang sedang berjalan
         (mis. "S1") saat window ini tercatat; None/"" = trafik tanpa uji aktif.
         """
@@ -444,10 +480,11 @@ class Output:
                     if r.get("n_publish", 0) <= 0:
                         continue
                     exceeded = []
-                    for metric, col in (("pps", "n_publish"), ("bps", "bytes"),
-                                        ("avg_pkt_size", "avg_pkt_size")):
+                    evaluated = engine.evaluated_values(r["device"])
+                    _, active_metrics = engine.window_status(r["device"], r["ts"])
+                    for metric in active_metrics:
                         thr = engine.threshold_for(r["device"], metric)
-                        val = r.get(col) or 0
+                        val = evaluated.get(metric, 0)
                         if thr and val > thr:
                             exceeded.append(
                                 f"{metric}={val:g} > thr {thr:g} ({val/thr:.1f}x)")
@@ -530,47 +567,56 @@ def handle_rows(rows, engine, out, influx, notify=True, ts=None):
             influx.write_alert(ev)
 
 
+def _network_windows(packets):
+    from pcap_analyzer import aggregate, metric_row, zero_row
+    previous = None
+    seen = {}
+    group = []
+    def finish(sec, items):
+        rows = {r["device"]: metric_row(r) for r in aggregate(items)}
+        seen.update({ip: r["mac"] for ip, r in rows.items()})
+        return [rows.get(ip, zero_row(sec, ip, mac)) for ip, mac in seen.items()]
+    for pkt in packets:
+        sec = pkt["ts"]
+        if previous is not None and sec > previous:
+            yield previous, finish(previous, group)
+            for idle in range(previous + 1, sec):
+                yield idle, finish(idle, [])
+            group = []
+        if previous is None or sec >= previous:
+            group.append(pkt)
+            previous = sec
+    if previous is not None:
+        yield previous, finish(previous, group)
+
+
 def run_live(args, engine, out, influx):
-    proc = tshark_io.open_live(args.iface)
-    print(f"[live] tshark berjalan di interface {args.iface}. Ctrl+C untuk berhenti.")
-    agg = tshark_io.WindowAggregator()
+    import subprocess
+    from pcap_analyzer import FIELDS, parse_fields, _node_registry, CameraPayloadReader
+    exe = tshark_io.resolve_tshark()
+    if not exe:
+        raise FileNotFoundError("Tshark tidak ditemukan")
+    _, broker = _node_registry()
+    cmd = [exe, "-i", str(args.iface), "-s", "0", "-f", "tcp port 1883 and host " + broker, "-l", "-n", "-o", "tcp.desegment_tcp_streams:TRUE", "-o", "mqtt.default_version:v311", "-T", "fields"]
+    for field in FIELDS:
+        cmd += ["-e", field]
+    cmd += ["-E", "separator=/t", "-E", "occurrence=a", "-E", "aggregator=,"]
+    proc = subprocess.Popen(cmd, stdout=subprocess.PIPE, text=True, encoding="utf-8", errors="replace")
+    camera_reader = CameraPayloadReader()
     try:
-        for line in proc.stdout:
-            pkt = tshark_io.parse_line(line)
-            if not pkt:
-                continue
-            sec = int(pkt["ts"])
-            if agg.cur_sec is not None and sec != agg.cur_sec:
-                rows = agg.close()
-                handle_rows(rows, engine, out, influx)
-                agg.cur_sec = sec
-            agg.add(pkt)
+        for sec, rows in _network_windows(p for line in proc.stdout if (p := parse_fields(line, camera_reader)) is not None):
+            handle_rows(rows, engine, out, influx, ts=sec)
     except KeyboardInterrupt:
         pass
     finally:
-        rows = agg.close()
-        if rows:
-            handle_rows(rows, engine, out, influx)
         proc.terminate()
-        print("\n[live] dihentikan.")
+        proc.wait(timeout=5)
 
 
 def run_pcap(args, engine, out, influx):
-    agg = tshark_io.WindowAggregator()
-    n = 0
-    for pkt in tshark_io.iter_pcapan(args.pcap):
-        sec = int(pkt["ts"])
-        if agg.cur_sec is not None and sec != agg.cur_sec:
-            rows = agg.close()
-            handle_rows(rows, engine, out, influx)
-            n += len(rows)
-            agg.cur_sec = sec
-        agg.add(pkt)
-    rows = agg.close()
-    if rows:
-        handle_rows(rows, engine, out, influx)
-        n += len(rows)
-    print(f"\n[pcap] selesai: {n} baris window dievaluasi.")
+    from pcap_analyzer import iter_packets
+    for sec, rows in _network_windows(iter_packets(args.pcap)):
+        handle_rows(rows, engine, out, influx, ts=sec)
 
 
 def run_replay(args, engine, out, influx):
@@ -583,13 +629,36 @@ def run_replay(args, engine, out, influx):
     # antar-baris tetap sama, tetapi waktu yang tampil di dashboard/anomali
     # realtime (sebelumnya tercatat sebagai tanggal lampau ketika data demo
     # dibuat, sehingga menu Anomali tampak "tidak realtime").
-    offset = time.time() - float(rows[0]["ts"] or 0)
+    from datetime import datetime
+    def get_epoch(row):
+        if row.get("ts"):
+            return float(row["ts"])
+        return datetime.strptime(row["waktu"], "%d-%m-%Y %H:%M:%S").timestamp()
+    offset = time.time() - get_epoch(rows[0])
     print(f"[replay] {len(rows)} baris; waktu maya digeser +{offset/3600:.1f} jam "
           f"agar cocok dengan jam server ({time.strftime('%H:%M:%S')})")
     for r in rows:
-        r = {k: (v if k in ("device", "mac", "topic_last", "label") else float(v))
-             for k, v in r.items()}
-        r["ts"] = int(r["ts"] + offset)
+        original_ts = get_epoch(r)
+        # Hanya konversi metrik yang diperlukan; kolom tambahan berupa teks
+        # (waktu, kondisi_traffic, ground_truth_label) tetap boleh ada.
+        r = dict(r)
+        # Format ringkas: jadikan packet_rate/byte_count proksi MQTT hanya untuk
+        # replay; live capture/InfluxDB tidak mengalami perubahan.
+        if "n_publish" not in r:
+            r["n_publish"] = r.get("packet_rate", 0)
+        if "bytes" not in r:
+            r["bytes"] = r.get("byte_count", 0)
+        if "label" not in r:
+            r["label"] = r.get("scenario", "-")
+        if "avg_pkt_size" not in r:
+            r["avg_pkt_size"] = float(r.get("payload_size") or 0)
+        r["payload_max"] = float(r.get("payload_size") or 0)
+        r["payload_count"] = int(r["payload_max"] > 0)
+        for metric in ("n_publish", "n_connect", "bytes", "avg_pkt_size", "topics", "retrans"):
+            r[metric] = float(r.get(metric) or 0)
+        r.setdefault("mac", "-")
+        r.setdefault("topic_last", "-")
+        r["ts"] = int(original_ts + offset)
         r["topics"] = int(r.get("topics") or 0)
         r["retrans"] = int(r.get("retrans") or 0)
         handle_rows([r], engine, out, influx)
@@ -619,6 +688,9 @@ def main():
         print(f"[thr] PERINGATAN: {args.thresholds} tidak ditemukan — "
               f"fallback global (sangat disarankan jalankan threshold_baseline.py)")
 
+    from pcap_analyzer import SOURCE
+    if thresholds.get("metric_source") != SOURCE:
+        thresholds = {}
     engine = ThresholdEngine(thresholds, thresholds.get("params"))
     source = ("live:" + str(args.iface)) if args.iface else (
         "pcap:" + args.pcap if args.pcap else "replay:" + args.replay)

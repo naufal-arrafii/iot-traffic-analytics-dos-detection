@@ -3,8 +3,8 @@
 {% block content %}
 
 <div class="banner MENUNGGU" style="background:rgba(251,191,36,.09);border-color:rgba(251,191,36,.4);color:var(--amber)">
-  <span>&#9888;&#65039; Uji Skenario Serangan S1–S4 — hanya untuk jaringan lab terisolasi (PBL)</span>
-  <span class="scen">pengganti mengetik perintah di Serial Monitor</span>
+  <span>&#9888;&#65039; Uji Serangan S1–S4 — jaringan lab saja</span>
+  
 </div>
 
 <!-- v9.2.5: banner deteksi LIVE — akar perbaikan bug "S4 nilai berubah tanpa
@@ -17,7 +17,7 @@
 <div class="grid2s">
   <div>
     <h2 class="sec">Kendali Serangan
-      <a class="helpchip" href="/bantuan#serang">Panduan skenario →</a>
+      <a class="helpchip" href="/bantuan#serang">Panduan →</a>
     </h2>
     <div class="panel">
       <div class="skgrid" id="skgrid"><!-- kartu skenario diisi JS --></div>
@@ -29,68 +29,54 @@
           <option value="iot/jarak">ESP32-2 · HC-SR04 — iot/jarak</option>
           <option value="iot/kamera">ESP32-3 · ESP32-CAM — iot/kamera</option>
           <option value="iot/cahaya">ESP32-4 · BH1750 — iot/cahaya</option>
-          <option value="__custom">Topik lain…</option>
         </select>
-        <input id="targetCustom" placeholder="ketik topik kustom, mis. iot/suhu"
-               style="display:none">
-        <div class="hint">Pilih node yang mau diserang dari daftar (semua node
-          terdaftar tampil). S4 mengabaikan pilihan — menyerang 4 topik node
-          sekaligus.</div>
+        <div class="hint">S1 dan S2: pilih node. S3 khusus kamera. S4 menggunakan empat topik.</div>
 
         <div class="prow">
-          <div>
-            <label>Rate (pesan/detik)</label>
-            <input id="rate" type="number" min="1" max="500" value="100">
-          </div>
-          <div>
-            <label>Durasi (detik)</label>
-            <input id="duration" type="number" min="5" max="600" value="60">
-          </div>
-          <div id="sizewrap" style="display:none">
-            <label>Ukuran payload (KB, 1–512)</label>
-            <input id="size" type="number" min="1" max="512" value="250">
-            <div class="hint">S3: &gt;200 KB sesuai proposal (default acak
-              200–300 KB); kosongkan input rate (S3 kirim 1 pesan/dtk).</div>
-          </div>
+          <div><label>Durasi pengamatan (detik)</label>
+            <input id="duration" type="number" value="60" readonly></div>
+          <div id="rateBox"><label>Rate pesan/detik</label>
+            <input id="rate" type="number" min="11" max="100" step="1" value="12"></div>
         </div>
+        <div class="hint">Admin dapat memilih rate dalam batas profil lab. S2 mengikuti pola burst firmware. S3: satu transfer diagnostik kamera (210 KiB), tanpa pengulangan otomatis.</div>
       </div>
 
       <div class="btnrow">
         <button class="btn danger" id="btnStart" onclick="mulai()">
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2"/></svg>
-          MULAI SERANGAN</button>
+          <span id="startLabel">MULAI UJI</span></button>
         <button class="btn" id="btnStop" onclick="stop()" disabled>
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="6" y="6" width="12" height="12" rx="2"/></svg>
           STOP</button>
         <span class="msg" id="amsg"></span>
       </div>
 
-      <div class="status" id="astatus"><span class="empty">Belum ada serangan di sesi ini.</span></div>
+      <div class="status" id="astatus"><span class="empty">Belum ada pengamatan di sesi ini.</span></div>
 
-      <h3 style="font-size:12px;color:var(--muted);text-transform:uppercase;letter-spacing:1px;margin:14px 0 8px">Keluaran attack_sim.py (langsung)</h3>
-      <pre class="console" id="aoutput"><span class="t">— output akan muncul saat serangan berjalan —</span></pre>
+      <h3 style="font-size:12px;color:var(--muted);text-transform:uppercase;letter-spacing:1px;margin:14px 0 8px">Log Serangan</h3>
+      <pre class="console" id="aoutput"><span class="t">Log belum tersedia.</span></pre>
     </div>
 
     <h2 class="sec">Riwayat Serangan</h2>
     <div class="panel tscroll">
       <table id="ahist"><thead><tr>
-        <th>Waktu</th><th>Kode</th><th>Target</th><th>Rate</th><th>Durasi</th><th>Status</th>
+        <th>Waktu</th><th>Kode</th><th>Target</th><th>Sumber</th><th>Durasi</th><th>Status</th>
       </tr></thead><tbody><tr><td colspan="6" class="empty">belum ada</td></tr></tbody></table>
     </div>
   </div>
 
   <div>
-    <h2 class="sec">Deteksi Realtime
-      <a class="helpchip" href="/anomali">Dataset lengkap →</a>
-      <a class="helpchip" href="/pps">Grafik 1 dtk →</a>
+    <h2 class="sec">Status Deteksi
+      <a class="helpchip" href="/anomali">Lihat Anomali →</a>
+      <a class="helpchip" href="/pps">Lihat Grafik →</a>
     </h2>
     <div class="panel" id="detpanel">
       <div id="detnodes" class="detnodes"><span class="empty">memuat status node…</span></div>
-      <h3 style="font-size:11px;color:var(--muted);text-transform:uppercase;letter-spacing:1px;margin:12px 0 6px">Event deteksi terbaru</h3>
+      <h3 style="font-size:11px;color:var(--muted);text-transform:uppercase;letter-spacing:1px;margin:12px 0 6px">Riwayat Deteksi</h3>
       <div class="log" id="detlog" style="max-height:200px"><div class="row"><span class="t">belum ada event</span></div></div>
       <div class="hint" style="margin-top:8px">Panel ini memantau keluaran analyzer
-        (threshold median+3·MAD) setiap 2 detik — inilah yang menampilkan
-        <b>SERANGAN TERDETEKSI</b> saat skenario S1–S4 benar-benar memicu alert.</div>
+        (threshold mean+3σ) setiap 2 detik — inilah yang menampilkan
+        <b>ANOMALI TERDETEKSI</b> saat skenario S1–S4 benar-benar memicu alert.</div>
     </div>
 
     <h2 class="sec">Tes Sistem
@@ -108,11 +94,11 @@
         <li>Nyalakan <b>mulai_stack.bat</b> (broker; InfluxDB+Grafana bila mau grafik lengkap), lalu <b>jalankan_dashboard.bat</b>.</li>
         <li>Tekan <b>Jalankan Tes</b> — pastikan minimal Broker + Subscribe + Sumber metrik hijau.</li>
         <li>Pastikan node normal dulu 1–2 menit (baseline PPS kecil, banner NORMAL).</li>
-        <li>Pilih skenario (mis. <b>S1</b>) &rarr; atur rate/durasi &rarr; <b>MULAI SERANGAN</b>.</li>
-        <li>Pantau: banner berubah <b>SERANGAN TERDETEKSI</b>, grafik PPS Beranda melonjak, notifikasi Telegram masuk (PPS+BPS satu pesan), halaman Anomali terisi.</li>
-        <li>Setelah pulih (RECOVERY), dataset siap diekspor dari menu <b>Anomali &amp; Dataset</b>.</li>
+        <li>Admin memilih skenario &rarr; <b>MULAI UJI</b> dari komputer server lab. Untuk S3, pilih <b>MULAI UJI S3</b> dengan firmware kamera revisi.</li>
+        <li>Pantau: banner berubah <b>ANOMALI TERDETEKSI</b>, grafik PPS Beranda melonjak, notifikasi Telegram masuk (PPS+BPS satu pesan), halaman Anomali terisi.</li>
+        <li>Periksa peringatan pada menu <b>Anomali</b>. Unduh PCAP dan CSV di <b>Sesi &amp; Dataset</b>.</li>
       </ol>
-      <div class="hint" style="margin-top:10px">Serangan dari halaman ini dijalankan <b>dari laptop server</b>. Untuk demo dua laptop (IP penyerang terpisah), jalankan <code>python scripts\attack_sim.py S1</code> di laptop penyerang.</div>
+      <div class="hint" style="margin-top:10px">Menu ini tidak menjalankan simulator lokal. S3 hanya satu transfer; status api_ok bukan bukti payload utuh. STOP mengakhiri pengamatan; pada S1, S2, S4 juga meminta perangkat kembali NORMAL. STOP tidak membatalkan transfer S3 yang berjalan. PPS/BPS dan payload berasal dari Tshark.</div>
     </div>
   </div>
 </div>
@@ -135,7 +121,6 @@
         border:1px solid var(--input-line);border-radius:8px;font-size:13.5px;outline:none}
   .param input:focus, .param select:focus{border-color:var(--cyan)}
   .param select:disabled{opacity:.5}
-  #targetCustom{margin-top:6px}
   .prow{display:grid;grid-template-columns:repeat(auto-fit,minmax(120px,1fr));gap:10px}
   .mono{font-family:Consolas,monospace;font-size:12px;white-space:nowrap}
   .hint{font-size:11.5px;color:var(--muted);margin-top:6px;line-height:1.5}
@@ -179,7 +164,7 @@ let SKEN = {}, pilihan = 'S1';
 
 function targetTerpilih(){
   const v = $('target').value;
-  return v === '__custom' ? $('targetCustom').value.trim() : v;
+  return v;
 }
 
 async function muatSkenario(){
@@ -207,7 +192,7 @@ async function muatTarget(){
     if(nodes.length){
       sel.innerHTML = nodes.map(n =>
         `<option value="${esc(n.topic)}">${esc(n.name)} · ${esc(n.sensor)} — ${esc(n.topic)}${n.presence==='ONLINE'?'':' (offline)'}</option>`
-      ).join('') + '<option value="__custom">Topik lain…</option>';
+      ).join('');
       if([...sel.options].some(o => o.value === cur)) sel.value = cur;
     }
   }catch(e){ /* daftar statis bawaan tetap dipakai */ }
@@ -219,42 +204,52 @@ function renderSkenario(){
     <div class="sk ${k===pilihan?'sel':''}" onclick="pilih('${k}')">
       <span class="kode">${k}</span><b>${esc(v.nama.split('(')[0].trim())}</b>
       <small>${esc(v.nama.includes('(')? '('+v.nama.split('(')[1] : '')}
-        default: ${v.rate}/s · ${v.duration} dtk</small>
+        pengamatan ${v.duration} dtk</small>
     </div>`).join('');
-  $('sizewrap').style.display = pilihan === 'S3' ? '' : 'none';
   if(SKEN[pilihan]){
-    $('rate').value = SKEN[pilihan].rate;
     $('duration').value = SKEN[pilihan].duration;
+    $('rate').value = SKEN[pilihan].rate || 12;
   }
   aturTarget();
 }
 
 /* aktif/nonaktifkan pilihan target mengikuti skenario */
 function aturTarget(){
-  const dis = pilihan === 'S4';
-  $('target').disabled = dis;
-  $('targetCustom').disabled = dis;
-  $('targetCustom').style.display =
-    ($('target').value === '__custom' && !dis) ? '' : 'none';
+  const sel = $('target');
+  const khususCam = pilihan === 'S3';
+  const target = SKEN[pilihan]?.target;
+  if(khususCam && target && [...sel.options].some(o => o.value === target)) sel.value = target;
+  sel.disabled = khususCam || pilihan === 'S4';
+  $('rateBox').hidden = !['S1','S4'].includes(pilihan);
+  $('rate').min = pilihan === 'S1' ? 11 : 1;
+  $('rate').max = 100;
+  $('startLabel').textContent = khususCam ? 'MULAI UJI S3' : 'MULAI UJI';
 }
 
-function pilih(k){ pilihan = k; renderSkenario(); }
+function pilih(k){
+  pilihan = k;
+  const target = SKEN[k]?.target;
+  if(target && [...$('target').options].some(o=>o.value===target)) $('target').value = target;
+  renderSkenario();
+}
 $('target').addEventListener('change', aturTarget);
 
 /* ============================ MULAI / STOP ============================ */
 async function mulai(){
   const msg = $('amsg');
-  const target = targetTerpilih();
+  const target = pilihan === 'S3' ? 'iot/kamera' : targetTerpilih();
   if(!target && pilihan !== 'S4'){
     msg.className = 'msg err'; msg.textContent = 'Isi topik target dulu.';
     return;
   }
+  if(['S1','S4'].includes(pilihan) && !$('rate').checkValidity()){ $('rate').reportValidity(); return; }
+  if(!window.confirm('Jalankan uji ' + pilihan + ' pada jaringan lab MINT terisolasi?')) return;
   msg.className = 'msg info'; msg.textContent = 'Memulai…';
   try{
     const body = new URLSearchParams({
       _csrf: CSRF, kode: pilihan,
       target: target,
-      rate: $('rate').value, duration: $('duration').value, size: $('size').value
+      rate: ['S1','S4'].includes(pilihan) ? $('rate').value : ''
     });
     const r = await jfetch('/api/attack/start', {method: 'POST', body});
     const j = await r.json();
@@ -287,17 +282,19 @@ function renderStatus(j){
   if(run && info){
     const sisa = Math.max(0, Math.round((info.duration||0) - (info.elapsed||0)));
     st.innerHTML = `<div class="run"><span class="dotr"></span>
-      <b>${esc(info.kode)}</b> ${esc(info.nama)} — berjalan ${info.elapsed}s
+      <b>${esc(info.kode)}</b> ${esc(info.nama)} — pengamatan ${info.elapsed}s
       ${info.duration?`(sisa ±${sisa}s)`:''}
       <span class="badge">target ${esc(info.target)}</span>
-      <span class="badge">${info.rate} pesan/s</span>
+      ${info.rate?`<span class="badge">${esc(info.rate)} pesan/dtk</span>`:''}
+      <span class="badge">perangkat fisik · konfirmasi melalui capture</span>
+      ${info.request_id?`<span class="badge">kamera: ${esc(info.device_status)}</span>`:''}
       ${info.size?`<span class="badge">${info.size} KB/pesan</span>`:''}
       ${info.start_str?`<span class="badge">mulai ${esc(info.start_str)}</span>`:''}
       <a href="/" target="_blank" rel="noopener" class="badge" style="background:rgba(239,68,68,.15);color:var(--red)">lihat dampak di Beranda →</a>
       <a href="/pps" target="_blank" rel="noopener" class="badge" style="background:rgba(239,68,68,.15);color:var(--red)">grafik PPS 1 dtk →</a>
       </div>`;
   } else if(info){
-    st.innerHTML = `<span>Serangan terakhir: <b>${esc(info.kode)}</b> —
+    st.innerHTML = `<span>Pengamatan terakhir: <b>${esc(info.kode)}</b> —
       <span class="pill ${info.status==='selesai'?'ok':'off'}">${esc(info.status)}</span>
       ${info.elapsed?`(${info.elapsed} dtk)`:''}
       ${info.start_str?`<span class="badge">${esc(info.start_str)}</span>`:''}
@@ -311,7 +308,7 @@ function renderStatus(j){
       <tr><td class="mono">${esc(h.start_str ||
         new Date(h.start*1000).toLocaleString('id-ID'))}</td>
       <td><b>${esc(h.kode)}</b></td><td>${esc(h.target)}</td>
-      <td>${h.rate}/s</td><td>${h.duration} dtk</td>
+      <td>Perangkat fisik</td><td>${h.duration} dtk</td>
       <td><span class="pill ${h.status==='selesai'?'ok':h.status==='berjalan'?'alert':'off'}">${esc(h.status)}</span></td></tr>`).join('');
   }
 }
@@ -346,10 +343,10 @@ async function deteksiTick(){
     const s = await r.json();
     const b = $('detbanner');
     const atk = s.attack || {};
-    if(s.system === 'SERANGAN TERDETEKSI'){
+    if(s.system === 'ANOMALI TERDETEKSI'){
       b.className = 'banner SERANGAN';
       const nAl = Object.values(s.nodes).filter(n=>n.status==='ALERT').length;
-      $('detmsg').textContent = `⚠ SERANGAN TERDETEKSI — ${nAl} node ALERT`;
+      $('detmsg').textContent = `⚠ ANOMALI TERDETEKSI — ${nAl} node ALERT`;
       $('detscen').textContent = s.scenario ? '→ '+s.scenario : 'cek panel di bawah';
     } else if(s.system === 'NORMAL'){
       b.className = 'banner NORMAL';
@@ -357,7 +354,7 @@ async function deteksiTick(){
       $('detscen').textContent = atk.running ? 'uji berjalan, belum memicu alert' : '';
     } else {
       b.className = 'banner MENUNGGU';
-      $('detmsg').textContent = 'MEMANTAU DETEKSI… menunggu data analyzer';
+      $('detmsg').textContent = 'Menunggu data analyzer';
       $('detscen').textContent = '';
     }
     const nodes = Object.values(s.nodes).sort((a,c)=>String(a.name).localeCompare(String(c.name),'id'));
@@ -365,7 +362,7 @@ async function deteksiTick(){
       <span class="detnode ${n.status==='ALERT'?'alert':(n.presence==='ONLINE'?'':'off')}"
             title="${esc(n.sensor)} · ${esc(n.topic)}">
         <span class="nd"></span><b>${esc(n.name)}</b>
-        <span class="dv">${Math.round((n.pps_15s||0)*10)/10} pps</span>
+        <span class="dv">${Math.round((n.pps_15s||0)*10)/10} pps (15 dtk)</span>
         ${n.status==='ALERT' ? '<span class="pill alert">ALERT</span>'
           : n.presence==='ONLINE' ? '' : '<span class="pill off">OFF</span>'}
       </span>`).join('') || '<span class="empty">belum ada node</span>';
@@ -390,6 +387,6 @@ async function tick(){
 }
 muatSkenario();
 tick();
-setInterval(tick, 2000);
+setInterval(tick, 1000);
 </script>
 {% endblock %}

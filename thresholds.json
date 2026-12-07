@@ -1,18 +1,18 @@
 {
     "generated": true,
-    "source_csv": [
-        "/home/z/my-project/work/mint-v9/data/dataset_BASE.csv"
+    "metric_source": "tshark-network-v2-payload-max",
+    "method": "mean_plus_3sigma",
+    "reference": "Rodrigues et al., Sensors 2025, 25, 7476; DOI 10.3390/s25247476",
+    "payload_method": "adaptasi PBL: mean+3sigma maksimum payload MQTT utuh per 15 detik, hanya ESP32-CAM",
+    "detection_policy": "9_thresholds_4pps_4bps_1camera_payload",
+    "source_baseline": [
+        "C:\\Users\\fal\\OneDrive\\Music\\New folder (9)\\mint-starter\\data\\baseline_tshark_BASE.json"
     ],
-    "n_windows": 12,
+    "n_windows": 1858,
     "params": {
         "k": 3.0,
-        "floors": {
-            "pps": 2.0,
-            "bps": 4096.0,
-            "avg_pkt_size": 4096.0
-        },
         "cooldown_s": 30.0,
-        "recovery_s": 60.0,
+        "recovery_s": 15.0,
         "metrics": {
             "pps": {
                 "lookback": 3,
@@ -35,115 +35,93 @@
         "192.168.7.102": {
             "mac": "A4:CF:12:9A:07:02",
             "pps": {
-                "median": 1.0,
-                "mad": 0.0,
-                "max_observed": 1.0,
-                "threshold": 2.5,
-                "k": 3.0,
-                "floor": 2.0
+                "mean": 0.3011,
+                "std": 0.1342,
+                "n_samples": 1844,
+                "max_observed": 0.53,
+                "threshold": 0.7,
+                "k": 3.0
             },
             "bps": {
-                "median": 112.0,
-                "mad": 0.0,
-                "max_observed": 112.0,
-                "threshold": 4096.0,
-                "k": 3.0,
-                "floor": 4096.0
-            },
-            "avg_pkt_size": {
-                "median": 112.0,
-                "mad": 0.0,
-                "max_observed": 112.0,
-                "threshold": 4096.0,
-                "k": 3.0,
-                "floor": 4096.0
+                "mean": 25.5645,
+                "std": 9.7954,
+                "n_samples": 1844,
+                "max_observed": 41.0,
+                "threshold": 54.95,
+                "k": 3.0
             }
         },
         "192.168.7.103": {
             "mac": "A4:CF:12:9A:07:03",
             "pps": {
-                "median": 1.0,
-                "mad": 0.0,
-                "max_observed": 1.0,
-                "threshold": 2.5,
-                "k": 3.0,
-                "floor": 2.0
+                "mean": 2.1846,
+                "std": 0.138,
+                "n_samples": 1844,
+                "max_observed": 2.67,
+                "threshold": 2.6,
+                "k": 3.0
             },
             "bps": {
-                "median": 115.0,
-                "mad": 0.0,
-                "max_observed": 116.0,
-                "threshold": 4096.0,
-                "k": 3.0,
-                "floor": 4096.0
-            },
-            "avg_pkt_size": {
-                "median": 115.0,
-                "mad": 0.0,
-                "max_observed": 116.0,
-                "threshold": 4096.0,
-                "k": 3.0,
-                "floor": 4096.0
+                "mean": 221.506,
+                "std": 10.7893,
+                "n_samples": 1844,
+                "max_observed": 283.0,
+                "threshold": 253.87,
+                "k": 3.0
             }
         },
         "192.168.7.104": {
             "mac": "A4:CF:12:9A:07:04",
             "pps": {
-                "median": 1.0,
-                "mad": 0.0,
-                "max_observed": 1.0,
-                "threshold": 2.5,
-                "k": 3.0,
-                "floor": 2.0
+                "mean": 1.9315,
+                "std": 0.5166,
+                "n_samples": 1844,
+                "max_observed": 3.53,
+                "threshold": 3.48,
+                "k": 3.0
             },
             "bps": {
-                "median": 18101.0,
-                "mad": 609.0,
-                "max_observed": 18801.0,
-                "threshold": 20809.7,
-                "k": 3.0,
-                "floor": 4096.0
+                "mean": 1414.5998,
+                "std": 402.3182,
+                "n_samples": 1844,
+                "max_observed": 2452.0,
+                "threshold": 2621.55,
+                "k": 3.0
             },
             "avg_pkt_size": {
-                "median": 18101.0,
-                "mad": 609.0,
-                "max_observed": 18801.0,
-                "threshold": 20809.7,
-                "k": 3.0,
-                "floor": 4096.0
+                "mean": 13026.6993,
+                "std": 85.5147,
+                "n_samples": 1277,
+                "max_observed": 13183.0,
+                "threshold": 18283.24,
+                "k": 3.0
             }
         },
         "192.168.7.105": {
             "mac": "A4:CF:12:9A:07:05",
             "pps": {
-                "median": 1.0,
-                "mad": 0.0,
-                "max_observed": 1.0,
-                "threshold": 2.5,
-                "k": 3.0,
-                "floor": 2.0
+                "mean": 0.3022,
+                "std": 0.1325,
+                "n_samples": 1844,
+                "max_observed": 0.6,
+                "threshold": 0.7,
+                "k": 3.0
             },
             "bps": {
-                "median": 89.0,
-                "mad": 0.0,
-                "max_observed": 89.0,
-                "threshold": 4096.0,
-                "k": 3.0,
-                "floor": 4096.0
-            },
-            "avg_pkt_size": {
-                "median": 89.0,
-                "mad": 0.0,
-                "max_observed": 89.0,
-                "threshold": 4096.0,
-                "k": 3.0,
-                "floor": 4096.0
+                "mean": 23.6524,
+                "std": 8.9133,
+                "n_samples": 1844,
+                "max_observed": 48.0,
+                "threshold": 50.39,
+                "k": 3.0
             }
         }
     },
     "global": {
-        "pps": 3.8,
-        "bps": 31214.6,
-        "avg_pkt_size": 31214.6
-    }
+        "pps": 3.4813,
+        "bps": 2621.5544,
+        "avg_pkt_size": 13283.2435
+    },
+    "manual": true,
+    "manual_ts": "2026-11-29 14:01:52"
 }

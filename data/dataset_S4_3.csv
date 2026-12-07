@@ -1,0 +1,48 @@
+waktu,device,mac_address,scenario,packet_count,byte_count,packet_rate,connection_count,protocol,topic,payload_size,kondisi_traffic,keterangan_anomali
+29-11-2026 14:21:41,192.168.7.103,e0:8c:fe:5c:9e:00,S4,2,207,2,1,MQTT,iot/jarak,86,ANOMALI,PPS dan BPS melebihi threshold
+29-11-2026 14:21:41,192.168.7.104,38:18:2b:b1:d4:c8,S4,18,12620,18,1,MQTT,iot/kamera,13069,ANOMALI,PPS dan BPS melebihi threshold
+29-11-2026 14:21:42,192.168.7.103,e0:8c:fe:5c:9e:00,S4,2,207,2,1,MQTT,iot/jarak,86,ANOMALI,PPS dan BPS melebihi threshold
+29-11-2026 14:21:43,192.168.7.103,e0:8c:fe:5c:9e:00,S4,2,207,2,1,MQTT,iot/jarak,86,ANOMALI,PPS dan BPS melebihi threshold
+29-11-2026 14:21:44,192.168.7.103,e0:8c:fe:5c:9e:00,S4,1,153,1,1,MQTT,iot/jarak,86,ANOMALI,PPS dan BPS melebihi threshold
+29-11-2026 14:21:45,192.168.7.103,e0:8c:fe:5c:9e:00,S4,1,54,1,1,MQTT,iot/jarak,,ANOMALI,PPS dan BPS melebihi threshold
+29-11-2026 14:21:46,192.168.7.103,e0:8c:fe:5c:9e:00,S4,2,207,2,1,MQTT,iot/jarak,86,ANOMALI,PPS dan BPS melebihi threshold
+29-11-2026 14:21:47,192.168.7.103,e0:8c:fe:5c:9e:00,S4,2,207,2,1,MQTT,iot/jarak,86,ANOMALI,PPS dan BPS melebihi threshold
+29-11-2026 14:21:48,192.168.7.103,e0:8c:fe:5c:9e:00,S4,2,207,2,1,MQTT,iot/jarak,86,ANOMALI,PPS dan BPS melebihi threshold
+29-11-2026 14:21:49,192.168.7.103,e0:8c:fe:5c:9e:00,S4,2,207,2,1,MQTT,iot/jarak,86,ANOMALI,PPS dan BPS melebihi threshold
+29-11-2026 14:21:50,192.168.7.102,d4:e9:f4:65:07:7c,S4,2,203,2,1,MQTT,iot/suhu,83,ANOMALI,PPS dan BPS melebihi threshold
+29-11-2026 14:21:50,192.168.7.103,e0:8c:fe:5c:9e:00,S4,4,413,4,1,MQTT,iot/jarak,86,ANOMALI,PPS dan BPS melebihi threshold
+29-11-2026 14:21:50,192.168.7.105,d4:e9:f4:65:8d:44,S4,2,181,2,1,MQTT,iot/cahaya,59,ANOMALI,PPS dan BPS melebihi threshold
+29-11-2026 14:21:51,192.168.7.103,e0:8c:fe:5c:9e:00,S4,2,207,2,1,MQTT,iot/jarak,86,ANOMALI,PPS dan BPS melebihi threshold
+29-11-2026 14:21:51,192.168.7.104,38:18:2b:b1:d4:c8,S4,17,14092,17,1,MQTT,iot/kamera,13159,ANOMALI,PPS dan BPS melebihi threshold
+29-11-2026 14:21:52,192.168.7.103,e0:8c:fe:5c:9e:00,S4,2,207,2,1,MQTT,iot/jarak,86,ANOMALI,PPS dan BPS melebihi threshold
+29-11-2026 14:21:52,192.168.7.104,38:18:2b:b1:d4:c8,S4,1,54,1,1,MQTT,iot/kamera,,ANOMALI,PPS melebihi threshold
+29-11-2026 14:21:53,192.168.7.103,e0:8c:fe:5c:9e:00,S4,2,207,2,1,MQTT,iot/jarak,86,ANOMALI,PPS dan BPS melebihi threshold
+29-11-2026 14:21:54,192.168.7.103,e0:8c:fe:5c:9e:00,S4,2,207,2,1,MQTT,iot/jarak,86,ANOMALI,PPS dan BPS melebihi threshold
+29-11-2026 14:21:55,192.168.7.103,e0:8c:fe:5c:9e:00,S4,2,207,2,1,MQTT,iot/jarak,86,NORMAL,Tidak ada metrik yang melebihi threshold
+29-11-2026 14:21:56,192.168.7.103,e0:8c:fe:5c:9e:00,S4,2,207,2,1,MQTT,iot/jarak,86,NORMAL,Tidak ada metrik yang melebihi threshold
+29-11-2026 14:21:57,192.168.7.103,e0:8c:fe:5c:9e:00,S4,2,207,2,1,MQTT,iot/jarak,86,NORMAL,Tidak ada metrik yang melebihi threshold
+29-11-2026 14:21:58,192.168.7.103,e0:8c:fe:5c:9e:00,S4,2,207,2,1,MQTT,iot/jarak,86,NORMAL,Tidak ada metrik yang melebihi threshold
+29-11-2026 14:21:59,192.168.7.103,e0:8c:fe:5c:9e:00,S4,2,207,2,1,MQTT,iot/jarak,86,NORMAL,Tidak ada metrik yang melebihi threshold
+29-11-2026 14:22:00,192.168.7.102,d4:e9:f4:65:07:7c,S4,4,315,4,1,MQTT,iot/suhu,83,NORMAL,Tidak ada metrik yang melebihi threshold
+29-11-2026 14:22:00,192.168.7.103,e0:8c:fe:5c:9e:00,S4,6,525,6,1,MQTT,iot/jarak,86,NORMAL,Tidak ada metrik yang melebihi threshold
+29-11-2026 14:22:00,192.168.7.104,38:18:2b:b1:d4:c8,S4,3,166,3,1,MQTT,iot/kamera,,NORMAL,Tidak ada metrik yang melebihi threshold
+29-11-2026 14:22:00,192.168.7.105,d4:e9:f4:65:8d:44,S4,4,293,4,1,MQTT,iot/cahaya,59,NORMAL,Tidak ada metrik yang melebihi threshold
+29-11-2026 14:22:01,192.168.7.103,e0:8c:fe:5c:9e:00,S4,1,153,1,1,MQTT,iot/jarak,86,NORMAL,Tidak ada metrik yang melebihi threshold
+29-11-2026 14:22:01,192.168.7.104,38:18:2b:b1:d4:c8,S4,19,14198,19,1,MQTT,iot/kamera,13157,NORMAL,Tidak ada metrik yang melebihi threshold
+29-11-2026 14:22:02,192.168.7.103,e0:8c:fe:5c:9e:00,S4,1,54,1,1,MQTT,iot/jarak,,NORMAL,Tidak ada metrik yang melebihi threshold
+29-11-2026 14:22:03,192.168.7.103,e0:8c:fe:5c:9e:00,S4,2,207,2,1,MQTT,iot/jarak,86,NORMAL,Tidak ada metrik yang melebihi threshold
+29-11-2026 14:22:04,192.168.7.103,e0:8c:fe:5c:9e:00,S4,2,207,2,1,MQTT,iot/jarak,86,NORMAL,Tidak ada metrik yang melebihi threshold
+29-11-2026 14:22:05,192.168.7.103,e0:8c:fe:5c:9e:00,S4,2,207,2,1,MQTT,iot/jarak,86,NORMAL,Tidak ada metrik yang melebihi threshold
+29-11-2026 14:22:06,192.168.7.103,e0:8c:fe:5c:9e:00,S4,2,207,2,1,MQTT,iot/jarak,86,NORMAL,Tidak ada metrik yang melebihi threshold
+29-11-2026 14:22:07,192.168.7.103,e0:8c:fe:5c:9e:00,S4,2,207,2,1,MQTT,iot/jarak,86,NORMAL,Tidak ada metrik yang melebihi threshold
+29-11-2026 14:22:08,192.168.7.103,e0:8c:fe:5c:9e:00,S4,2,207,2,1,MQTT,iot/jarak,86,NORMAL,Tidak ada metrik yang melebihi threshold
+29-11-2026 14:22:09,192.168.7.103,e0:8c:fe:5c:9e:00,S4,2,207,2,1,MQTT,iot/jarak,86,NORMAL,Tidak ada metrik yang melebihi threshold
+29-11-2026 14:22:10,192.168.7.102,d4:e9:f4:65:07:7c,S4,2,203,2,1,MQTT,iot/suhu,83,NORMAL,Tidak ada metrik yang melebihi threshold
+29-11-2026 14:22:10,192.168.7.103,e0:8c:fe:5c:9e:00,S4,3,359,3,1,MQTT,iot/jarak,86,NORMAL,Tidak ada metrik yang melebihi threshold
+29-11-2026 14:22:10,192.168.7.105,d4:e9:f4:65:8d:44,S4,2,181,2,1,MQTT,iot/cahaya,59,NORMAL,Tidak ada metrik yang melebihi threshold
+29-11-2026 14:22:11,192.168.7.103,e0:8c:fe:5c:9e:00,S4,3,261,3,1,MQTT,iot/jarak,86,NORMAL,Tidak ada metrik yang melebihi threshold
+29-11-2026 14:22:11,192.168.7.104,38:18:2b:b1:d4:c8,S4,9,7666,9,1,MQTT,iot/kamera,,NORMAL,Tidak ada metrik yang melebihi threshold
+29-11-2026 14:22:12,192.168.7.103,e0:8c:fe:5c:9e:00,S4,2,207,2,1,MQTT,iot/jarak,86,NORMAL,Tidak ada metrik yang melebihi threshold
+29-11-2026 14:22:12,192.168.7.104,38:18:2b:b1:d4:c8,S4,10,6493,10,1,MQTT,iot/kamera,13118,NORMAL,Tidak ada metrik yang melebihi threshold
+29-11-2026 14:22:13,192.168.7.103,e0:8c:fe:5c:9e:00,S4,2,207,2,1,MQTT,iot/jarak,86,NORMAL,Tidak ada metrik yang melebihi threshold
+29-11-2026 14:22:14,192.168.7.103,e0:8c:fe:5c:9e:00,S4,2,207,2,1,MQTT,iot/jarak,86,NORMAL,Tidak ada metrik yang melebihi threshold

@@ -1,0 +1,3 @@
+waktu,device,mac_address,scenario,packet_count,byte_count,packet_rate,connection_count,protocol,topic,payload_size,kondisi_traffic,keterangan_anomali
+29-11-2026 12:29:02,192.168.7.103,e0:8c:fe:5c:9e:00,BASE,2,208,2,1,MQTT,iot/jarak,87,NORMAL,Tidak ada metrik yang melebihi threshold
+29-11-2026 12:29:02,192.168.7.104,38:18:2b:b1:d4:c8,BASE,1,1490,1,1,MQTT,iot/kamera,,NORMAL,Tidak ada metrik yang melebihi threshold

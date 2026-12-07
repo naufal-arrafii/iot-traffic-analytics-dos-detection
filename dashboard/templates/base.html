@@ -227,7 +227,7 @@
 <aside class="side" id="side">
   <div class="head">
     <div class="logo"><img src="{{ url_for('static', filename='logo-small.jpg') }}" alt="MINT"></div>
-    <div><b>MINT</b><small>MQTT IDS · v9.2.5</small></div>
+    <div><b>MINT</b><small>MQTT IDS · v11.0</small></div>
   </div>
   <nav>
     <div class="grp">Utama</div>
@@ -241,10 +241,10 @@
       Node</a>
     <a href="/pps" class="{{ 'on' if page=='pps' else '' }}">
       <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><line x1="6" y1="20" x2="6" y2="12"/><line x1="12" y1="20" x2="12" y2="4"/><line x1="18" y1="20" x2="18" y2="14"/></svg>
-      Grafik PPS</a>
+      Grafik Traffic</a>
     <a href="/anomali" class="{{ 'on' if page=='anomali' else '' }}">
       <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M10.29 3.86L1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0z"/><line x1="12" y1="9" x2="12" y2="13"/><line x1="12" y1="17" x2="12.01" y2="17"/></svg>
-      Anomali &amp; Dataset<span class="nbadge" data-navbadge>0</span></a>
+      Anomali<span class="nbadge" data-navbadge>0</span></a>
 
     <div class="grp">Pengujian</div>
     <a href="/serang" class="{{ 'on' if page=='serang' else '' }}">
@@ -261,6 +261,9 @@
     <a href="/log" class="{{ 'on' if page=='log' else '' }}">
       <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/><line x1="16" y1="13" x2="8" y2="13"/><line x1="16" y1="17" x2="8" y2="17"/></svg>
       Log Sistem</a>
+    <a href="/qos-analyzer" class="{{ 'on' if page=='qosanalyzer' else '' }}">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M22 12h-4l-3 9L9 3l-3 9H2"/></svg>
+      QoS Analyzer</a>
     <a href="/pengaturan" class="{{ 'on' if page=='pengaturan' else '' }}">
       <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1 0 2.83 2 2 0 0 1-2.83 0l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-2 2 2 2 0 0 1-2-2v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83 0 2 2 0 0 1 0-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1-2-2 2 2 0 0 1 2-2h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 0-2.83 2 2 0 0 1 2.83 0l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 2-2 2 2 0 0 1 2 2v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 0 2 2 0 0 1 0 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 2 2 2 2 0 0 1-2 2h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>
       Pengaturan</a>
@@ -287,9 +290,9 @@
   <footer>
     <span id="updated">–</span>
     <span>Broker MQTT: <span id="broker" style="color:var(--cyan-strong)">–</span></span>
-    <span>Grafik realtime: <a href="/pps">halaman Grafik PPS</a></span>
+    <span>Grafik traffic: <a href="/pps">halaman Grafik Traffic</a></span>
     <span id="thrinfo"></span>
-    <span>MINT v9.2.5</span>
+    <span>MINT v11.0</span>
   </footer>
 </div>
 
@@ -465,7 +468,7 @@ $('btnTg').addEventListener('click', async () => {
 
 /* ============ PENGAWAS ALERT GLOBAL (v9.2.5) ============
    Memantau /api/state tiap 4 detik dari HALAMAN APA PUN:
-     * lencana merah di menu Anomali & Dataset saat ada node ALERT,
+     * lencana merah di menu Anomali saat ada node ALERT,
      * TOAST merah + bunyi lembut begitu event ALERT baru muncul —
        peringatan serangan tidak lagi tersembunyi di halaman yang
        tidak menampilkan indikator deteksi (akar masalah "S4 tanpa
@@ -502,9 +505,9 @@ function _toast(html, cls, onClick){
 }
 function _tampilAlert(a){
   _toast(
-    `<span class="tico">⚠️</span><div><b>SERANGAN TERDETEKSI</b><br>
+    `<span class="tico">⚠️</span><div><b>ANOMALI TERDETEKSI</b><br>
      ${esc(a.type)} — ${esc(a.device)}<br>
-     <span class="tx">${esc(a.metric)} = ${fmt(a.value)} &gt; thr ${fmt(a.threshold)}
+     <span class="tx">${esc(({pps:"PPS rata-rata 15 dtk",bps:"BPS rata-rata 15 dtk",avg_pkt_size:"Payload maksimum 15 dtk"})[a.metric] || a.metric)} = ${fmt(a.value)} &gt; thr ${fmt(a.threshold)}
      (${a.ratio}x) · ${esc(a.time)} — klik utk lihat</span></div>`,
     '', () => { location.href = '/anomali'; });
   _beep();
@@ -565,7 +568,7 @@ window._setFooter = function(s){
    Kurva: interpolasi kubik monoton (Fritsch-Carlson) — mulus TANPA overshoot.
    Gaya : glow lembut di garis, area gradient di bawah garis, titik ujung berdenyut,
           titik baru "tumbuh" mulus (ease-out), grafik mengalir terus (Grafana-like).
-   Dipakai bersama oleh Beranda, Grafik PPS, dan Node (sparkline). */
+   Dipakai bersama oleh Beranda, Grafik Traffic, dan Node (sparkline). */
 window.MINTS = (function(){
   'use strict';
 
@@ -685,7 +688,19 @@ window.MINTS = (function(){
     return () => { alive = false; };
   }
 
-  return {prep, hexA, tangents, path, strokeGlow, fillUnder, dot,
+  // Gunakan waktu capture, bukan waktu polling browser. Ambil riwayat backend
+  // agar satu window tidak hilang walau browser melewatkan sebuah poll.
+  function trafficHistory(s, maxPoints, rolling=false){
+    if(!s.analyzer_active) return [];
+    return ((rolling ? s.detection_history : s.traffic_history) || []).slice(-maxPoints).map(pt => ({
+      t: pt.t,
+      rows: Object.entries(pt.nodes || {}).filter(([ip]) => s.nodes[ip]).map(([ip, v]) => ({
+        ip, name: s.nodes[ip].name, pps: v.pps, bps: v.bps, avg: v.avg,
+        isCam: /cam|kamera/i.test([s.nodes[ip].name,s.nodes[ip].sensor,s.nodes[ip].topic].join(' '))
+      }))
+    }));
+  }
+  return {trafficHistory, prep, hexA, tangents, path, strokeGlow, fillUnder, dot,
           ema, easeOut, lerp, rafLoop};
 })();
 </script>

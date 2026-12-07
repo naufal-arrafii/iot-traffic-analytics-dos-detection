@@ -1,6 +1,6 @@
 /*
  * ================================================================
- *  MINT — Node 4 : CAHAYA (ESP32 DevKit V1 + BH1750)  [FIRMWARE v9.1]
+ *  MINT — Node 4 : CAHAYA (ESP32 DevKit V1 + BH1750) [FIRMWARE v9.3.1-ATK]
  * ----------------------------------------------------------------
  *  Topik data   : iot/cahaya -> {"device":"ESP32-4","sensor":"BH1750",
  *                                "lux":173.4,"ts":123}
@@ -8,7 +8,16 @@
  *  IP statis    : 192.168.7.105  (registry devices.json v9)
  *  Broker       : 192.168.7.101 : 1883 (laptop server, Mosquitto)
  *
- *  PERBAIKAN v9.1:
+ *  v9.3.1-ATK — MODE SERANGAN DARI NODE (porting dari Node 1 v9.3-ATK):
+ *   - Skenario S1/S2/S3 (dan S4 per-node) bisa dijalankan LANGSUNG dari
+ *     perangkat ini — melengkapi jobdesk Tabel 3.2 proposal & deliverable (b).
+ *   - Pemicu: Serial Monitor 115200 (line ending = Newline) ATAU topik
+ *     perintah MQTT  iot/cmd/cahaya (node ini) dan  iot/cmd/all  (semua).
+ *   - Pengaman: durasi maks 300 dtk, perintah ditolak saat MQTT putus,
+ *     payload serangan bertanda "atk":1 (filter Wireshark mqtt contains "atk":1).
+ *   - Parameter default sama persis scripts/attack_sim.py (threshold tidak berubah).
+ *
+ *  PERBAIKAN v9.1 (dipertahankan):
  *   1. IP statis .105 SESUAI devices.json (firmware lama memakai IP
  *      lain -> ping dashboard gagal -> node tampak OFFLINE).
  *   2. Sensor BH1750 tidak terdeteksi saat boot TIDAK fatal: node
@@ -35,21 +44,30 @@ IPAddress NODE_DNS (192, 168, 7, 1);
 const char* MQTT_HOST = "192.168.7.101";   // laptop server (broker)
 const int   MQTT_PORT = 1883;
 
-const char* TOPIC_DATA   = "iot/cahaya";
-const char* TOPIC_STATUS = "iot/cahaya/status";
-const char* CLIENT_ID    = "mint-node4-cahaya";
+const char* TOPIC_DATA     = "iot/cahaya";
+const char* TOPIC_STATUS   = "iot/cahaya/status";
+const char* TOPIC_CMD      = "iot/cmd/cahaya";  // perintah khusus node ini
+const char* TOPIC_CMD_ALL  = "iot/cmd/all";     // perintah semua node (S4)
+const char* CLIENT_ID      = "mint-node4-cahaya";
 
 const uint32_t INTERVAL_MS = 10000UL;      // baseline 10 dtk (threshold v9)
 
 const uint8_t PIN_SDA  = 21;
 const uint8_t PIN_SCL  = 22;
 const uint8_t PIN_LED  = 2;
+
+// ------------------- konfigurasi mode serangan ----------------------
+const uint16_t ATK_MAX_DURASI = 300;         // detik — batas etika uji
+const uint16_t ATK_RATE_MAX   = 500;         // msg/dtk maksimum
+const uint16_t ATK_S3_KB_DEF  = 8;           // node tanpa PSRAM: 8 KB/pesan
+const size_t   ATK_BUF        = 9 * 1024;    // buffer MQTT (8 KB + header)
 // ---------------------------------------------------------------------
 
 #include <Wire.h>
 #include <BH1750.h>
 #include <WiFi.h>
 #include <PubSubClient.h>
+#include <esp_system.h>                     // esp_random() utk benih acak
 
 BH1750 luxMeter;
 WiFiClient net;
@@ -57,6 +75,23 @@ PubSubClient mqtt(net);
 
 bool   sensorOk = false, pakaiStatis = true;
 uint32_t tWiFiDown = 0, tMqttDown = 0, tCobaMqtt = 0, lastPub = 0, tSensor = 0;
+
+/* ------------------------ state mode serangan ---------------------- */
+enum ModeSerangan { MD_NORMAL, MD_BANJIR, MD_BURST, MD_OVERSIZE };
+ModeSerangan mode = MD_NORMAL;
+
+uint32_t atk_t0 = 0, atk_dur = 0, atk_lastMsg = 0;
+uint16_t atk_rate = 100, atk_kb = ATK_S3_KB_DEF;
+uint32_t atk_kirim = 0, atk_gagal = 0;
+uint16_t atk_burstSisa = 0;      // sisa pesan pada burst S2 yang berjalan
+uint32_t atk_burstBerikut = 0;   // waktu mulai burst S2 berikutnya
+String   atk_payload;            // payload S3 (dibangun sekali di awal)
+
+// statistik serangan terakhir (ditampilkan perintah STATUS)
+uint32_t st_kirim = 0, st_gagal = 0, st_durasi = 0;
+String   st_nama  = "-";
+
+String barisSerial = "";         // akumulator perintah dari Serial Monitor
 
 void setLED(bool nyala) { digitalWrite(PIN_LED, nyala ? HIGH : LOW); }
 
@@ -87,13 +122,15 @@ void sambungkanWiFi() {
   }
 }
 
-/* ---------- MQTT: LWT + diagnostik rc ---------- */
+/* ---------- MQTT: LWT + langganan topik perintah + diagnostik ------- */
 bool sambungkanMQTT() {
   Serial.printf("[MQTT] menyambung ke %s:%d ... ", MQTT_HOST, MQTT_PORT);
   if (mqtt.connect(CLIENT_ID, TOPIC_STATUS, 0, true, "offline")) {
-    mqtt.publish(TOPIC_STATUS, "online", true);
-    Serial.println("TERHUBUNG (LWT aktif)");
-    lastPub = millis() - INTERVAL_MS;         // kirim data pertama SEGERA
+    mqtt.publish(TOPIC_STATUS, "online", true);   // lahir sebagai online
+    mqtt.subscribe(TOPIC_CMD);                    // perintah khusus node ini
+    mqtt.subscribe(TOPIC_CMD_ALL);                // perintah serentak (S4)
+    Serial.println("TERHUBUNG (LWT aktif, perintah aktif)");
+    lastPub = millis() - INTERVAL_MS;             // kirim data pertama SEGERA
     return true;
   }
   int rc = mqtt.state();
@@ -137,31 +174,239 @@ void rawatKoneksi() {
   }
   tMqttDown = 0;
   setLED(true);
-  mqtt.loop();
+  mqtt.loop();       // juga memproses pesan masuk topik perintah
 }
 
-void setup() {
-  Serial.begin(115200);
-  pinMode(PIN_LED, OUTPUT);
-  setLED(false);
+/* ==================== BLOK SERANGAN (v9.3.1-ATK) ====================
+ * Porting dari Node 1 v9.3-ATK; parameter & pengaman identik.        */
 
-  Wire.begin(PIN_SDA, PIN_SCL);
-  sensorOk = luxMeter.begin(BH1750::CONTINUOUS_HIGH_RES_MODE);
-  if (!sensorOk)                 // tidak fatal (v9.1): retry otomatis
-    Serial.println("[BH1750] belum terdeteksi — akan dicoba ulang otomatis");
-
-  sambungkanWiFi();
-
-  mqtt.setServer(MQTT_HOST, MQTT_PORT);
-  mqtt.setKeepAlive(30);
-  mqtt.setSocketTimeout(5);
-  mqtt.setBufferSize(512);
+const char* namaMode() {
+  switch (mode) {
+    case MD_BANJIR:   return "SERANGAN S1/S4 (flooding)";
+    case MD_BURST:    return "SERANGAN S2 (message burst)";
+    case MD_OVERSIZE: return "SERANGAN S3 (payload oversized)";
+    default:          return "NORMAL (baseline 10 dtk)";
+  }
 }
 
-void loop() {
-  rawatKoneksi();
-  if (!mqtt.connected()) { delay(100); return; }
+void tampilkanStatus() {
+  Serial.println("-------------------- STATUS NODE 4 --------------------");
+  Serial.printf("Mode     : %s\n", namaMode());
+  Serial.printf("WiFi     : %s (RSSI %d dBm)\n",
+                WiFi.localIP().toString().c_str(), WiFi.RSSI());
+  Serial.printf("MQTT     : %s | broker %s:%d\n",
+                mqtt.connected() ? "TERHUBUNG" : "PUTUS",
+                MQTT_HOST, MQTT_PORT);
+  Serial.printf("Uptime   : %lu dtk\n", (unsigned long)(millis() / 1000UL));
+  if (mode != MD_NORMAL)
+    Serial.printf("Serangan : berjalan — %lu/%lu dtk, %lu terkirim, "
+                  "%lu gagal\n",
+                  (unsigned long)((millis() - atk_t0) / 1000UL),
+                  (unsigned long)(atk_dur / 1000UL),
+                  (unsigned long)atk_kirim, (unsigned long)atk_gagal);
+  Serial.printf("Terakhir : %s — %lu terkirim, %lu gagal, %lu dtk\n",
+                st_nama.c_str(), (unsigned long)st_kirim,
+                (unsigned long)st_gagal, (unsigned long)st_durasi);
+  Serial.println("Perintah : S1 [dtk] [rate] | S2 [dtk] | S3 [dtk] [KB] |");
+  Serial.println("           S4 [dtk] [rate] | NORMAL | STATUS");
+  Serial.println("           (Serial Monitor ini / topik iot/cmd/cahaya /");
+  Serial.println("            iot/cmd/all)");
+  Serial.println("--------------------------------------------------------");
+}
 
+void mulaiSerangan(ModeSerangan m, uint16_t dtk, uint16_t rate, uint16_t kb,
+                   const char* nama) {
+  if (!mqtt.connected()) {
+    Serial.println("[ATK] DITOLAK — MQTT belum tersambung, perintah diabaikan");
+    return;
+  }
+  if (dtk < 1)              dtk = 1;
+  if (dtk > ATK_MAX_DURASI) dtk = ATK_MAX_DURASI;   // pengaman etika
+  if (rate < 1)             rate = 1;
+  if (rate > ATK_RATE_MAX)  rate = ATK_RATE_MAX;
+
+  mode        = m;
+  atk_t0      = millis();
+  atk_dur     = (uint32_t)dtk * 1000UL;
+  atk_rate    = rate;
+  atk_kb      = kb;
+  atk_kirim   = 0;
+  atk_gagal   = 0;
+  atk_lastMsg = 0;
+  atk_burstSisa    = (m == MD_BURST) ? 50 : 0;  // burst pertama langsung
+  atk_burstBerikut = 0;
+
+  if (m == MD_OVERSIZE) {          // bangun payload besar SEKALI di awal
+    atk_payload = "";
+    atk_payload.reserve((size_t)kb * 1024UL);
+    for (uint32_t i = 0; i < (uint32_t)kb * 1024UL; i++)
+      atk_payload += (char)random('A', 'Z' + 1);
+  }
+
+  Serial.println();
+  Serial.println("[ATK] ==================================================");
+  Serial.printf("[ATK]  MULAI %s — %u dtk", nama, (unsigned)dtk);
+  if (m == MD_BANJIR)   Serial.printf(" @ %u msg/dtk", (unsigned)rate);
+  if (m == MD_OVERSIZE) Serial.printf(" @ %u KB/pesan", (unsigned)kb);
+  Serial.println();
+  Serial.println("[ATK]  HANYA utk jaringan lab terisolasi MINT (etika uji)");
+  Serial.println("[ATK]  Otomatis berhenti & kembali NORMAL saat selesai.");
+  Serial.println("[ATK] ==================================================");
+}
+
+void selesaiSerangan() {
+  uint32_t durasi = (millis() - atk_t0) / 1000UL;
+  if (durasi == 0) durasi = 1;
+  st_kirim  = atk_kirim;
+  st_gagal  = atk_gagal;
+  st_durasi = durasi;
+  st_nama   = (mode == MD_BANJIR)   ? "S1/S4 flooding"
+            : (mode == MD_BURST)    ? "S2 burst"
+            : (mode == MD_OVERSIZE) ? "S3 oversized" : "-";
+  Serial.printf("\n[ATK SELESAI] %lu pesan terkirim, %lu gagal, %lu dtk "
+                "-> efektif %.1f msg/dtk\n",
+                (unsigned long)atk_kirim, (unsigned long)atk_gagal,
+                (unsigned long)durasi, atk_kirim / (float)durasi);
+  Serial.println("[ATK] Node kembali NORMAL. Cek dashboard PPS/Anomali dan "
+                 "notifikasi Telegram.\n");
+  mode = MD_NORMAL;
+  atk_payload = "";                       // bebaskan RAM
+  lastPub = millis() - INTERVAL_MS;       // kirim data normal SEGERA
+}
+
+/* Satu pesan serangan kecil (S1/S2/S4): nilai acak + penanda "atk":1 */
+void kirimPesanSerangan() {
+  char buf[128];
+  int luxX10 = random(0, 20000);          // 0.0 - 2000.0 lux (palsu)
+  snprintf(buf, sizeof(buf),
+           "{\"device\":\"ESP32-4\",\"sensor\":\"BH1750\","
+           "\"lux\":%d.%d,"
+           "\"seq\":%lu,\"atk\":1}",
+           luxX10 / 10, luxX10 % 10,
+           (unsigned long)(atk_kirim + 1));
+  if (mqtt.publish(TOPIC_DATA, buf)) {
+    atk_kirim++;
+    setLED(!digitalRead(PIN_LED));        // LED kedip cepat = sedang menyerang
+  } else {
+    atk_gagal++;
+  }
+}
+
+/* S1 / S4 : flooding dengan rate konstan */
+void loopBanjir() {
+  uint32_t kini = millis();
+  if (kini - atk_t0 >= atk_dur) { selesaiSerangan(); return; }
+  uint32_t jeda = 1000UL / atk_rate;
+  if (jeda == 0) jeda = 1;
+  if (kini - atk_lastMsg >= jeda) {
+    atk_lastMsg = kini;
+    kirimPesanSerangan();
+  }
+}
+
+/* S2 : 50 pesan kilat lalu jeda acak 5-15 dtk, berulang s.d. durasi habis */
+void loopBurst() {
+  uint32_t kini = millis();
+  if (kini - atk_t0 >= atk_dur) { selesaiSerangan(); return; }
+  if (atk_burstSisa > 0) {
+    kirimPesanSerangan();
+    if (--atk_burstSisa == 0)
+      atk_burstBerikut = kini + random(5000, 15000);
+    delay(2);                            // ledakkan 50 pesan secepatnya
+  } else if (atk_burstBerikut != 0 && kini >= atk_burstBerikut) {
+    atk_burstSisa    = 50;
+    atk_burstBerikut = 0;
+  }
+}
+
+/* S3 : satu payload besar (KB) setiap detik */
+void loopOversize() {
+  uint32_t kini = millis();
+  if (kini - atk_t0 >= atk_dur) { selesaiSerangan(); return; }
+  if (atk_lastMsg == 0 || kini - atk_lastMsg >= 1000UL) {
+    atk_lastMsg = kini;
+    if (mqtt.publish(TOPIC_DATA, atk_payload.c_str())) {
+      atk_kirim++;
+      setLED(!digitalRead(PIN_LED));
+    } else {
+      atk_gagal++;
+      Serial.printf("[ATK S3] publish GAGAL (total gagal %lu) — cek buffer "
+                    "firmware / message_size mosquitto\n",
+                    (unsigned long)atk_gagal);
+    }
+  }
+}
+
+/* Parser perintah — dipakai bersama oleh Serial Monitor & topik perintah.
+   Format: "S1 60 100" / "S1:60:100" / "NORMAL" / "STATUS"               */
+void jalankanPerintah(String cmd, const char* sumber) {
+  cmd.trim();
+  if (cmd.length() == 0) return;
+  cmd.replace(':', ' ');                 // "S1:60" -> "S1 60"
+  cmd.trim();
+  cmd.toUpperCase();
+
+  int p = cmd.indexOf(' ');
+  String kode = (p > 0) ? cmd.substring(0, p) : cmd;
+  long a1 = 0, a2 = 0;
+  if (p > 0) {
+    int q = cmd.indexOf(' ', p + 1);
+    a1 = cmd.substring(p + 1, (q > 0) ? q : (int)cmd.length()).toInt();
+    if (q > 0) a2 = cmd.substring(q + 1).toInt();
+  }
+  Serial.printf("[CMD] dari %s: %s\n", sumber, cmd.c_str());
+
+  if (kode == "STATUS") {
+    tampilkanStatus();
+  } else if (kode == "NORMAL" || kode == "STOP") {
+    if (mode != MD_NORMAL) selesaiSerangan();
+    else Serial.println("[CMD] node memang sudah NORMAL");
+  } else if (kode == "S1") {
+    mulaiSerangan(MD_BANJIR, (a1 > 0) ? a1 : 60, (a2 > 0) ? a2 : 100,
+                  0, "S1 high-frequency publish (flooding)");
+  } else if (kode == "S4") {
+    mulaiSerangan(MD_BANJIR, (a1 > 0) ? a1 : 10, (a2 > 0) ? a2 : 50,
+                  0, "S4 flooding topik node ini");
+  } else if (kode == "S2") {
+    mulaiSerangan(MD_BURST, (a1 > 0) ? a1 : 90, 0, 0,
+                  "S2 message burst (50 pesan, jeda acak 5-15 dtk)");
+  } else if (kode == "S3") {
+    uint16_t kb = (a2 > 0) ? a2 : ATK_S3_KB_DEF;
+    if (kb > (ATK_BUF / 1024) - 1) kb = (ATK_BUF / 1024) - 1;  // muat buffer
+    mulaiSerangan(MD_OVERSIZE, (a1 > 0) ? a1 : 60, 0, kb,
+                  "S3 payload abnormal / oversized");
+  } else {
+    Serial.println("[CMD] tidak dikenal. Yang valid: STATUS | NORMAL | "
+                   "S1 [dtk] [rate] | S2 [dtk] | S3 [dtk] [KB] | "
+                   "S4 [dtk] [rate]");
+  }
+}
+
+/* Baca perintah dari Serial Monitor (non-blocking, per baris) */
+void bacaSerial() {
+  while (Serial.available()) {
+    char c = (char)Serial.read();
+    if (c == '\n' || c == '\r') {
+      if (barisSerial.length() > 0) {
+        jalankanPerintah(barisSerial, "SERIAL MONITOR");
+        barisSerial = "";
+      }
+    } else {
+      barisSerial += c;
+    }
+  }
+}
+
+/* Callback: pesan masuk pada topik perintah (iot/cmd/cahaya | iot/cmd/all) */
+void saatPerintahMasuk(char* topic, byte* payload, unsigned int len) {
+  String cmd;
+  cmd.reserve(len);
+  for (unsigned int i = 0; i < len; i++) cmd += (char)payload[i];
+  jalankanPerintah(cmd, topic);
+}
+
+/* ==================== MODE NORMAL (logika v9.1) ==================== */
+void loopNormal() {
   uint32_t kini = millis();
 
   // sensor belum siap? coba ulang tiap 5 dtk (fix v9.1)
@@ -185,5 +430,46 @@ void loop() {
     bool ok = mqtt.publish(TOPIC_DATA, p.c_str());
     Serial.println("[PUBLISH] " + p + (ok ? "" : " (GAGAL)"));
     setLED(false); delay(60); setLED(true);
+  }
+}
+
+void setup() {
+  Serial.begin(115200);
+  pinMode(PIN_LED, OUTPUT);
+  setLED(false);
+  randomSeed(esp_random());                    // benih acak utk S2/S3
+
+  Wire.begin(PIN_SDA, PIN_SCL);
+  sensorOk = luxMeter.begin(BH1750::CONTINUOUS_HIGH_RES_MODE);
+  if (!sensorOk)                 // tidak fatal (v9.1): retry otomatis
+    Serial.println("[BH1750] belum terdeteksi — akan dicoba ulang otomatis");
+
+  sambungkanWiFi();
+
+  mqtt.setServer(MQTT_HOST, MQTT_PORT);
+  mqtt.setKeepAlive(30);
+  mqtt.setSocketTimeout(5);
+  mqtt.setBufferSize(ATK_BUF);                 // muat payload S3 (8 KB)
+  mqtt.setCallback(saatPerintahMasuk);         // topik perintah aktif
+
+  Serial.println();
+  Serial.println("[v9.3.1-ATK] Firmware node 4 siap. Perintah serangan:");
+  Serial.println("           S1 [dtk] [rate] | S2 [dtk] | S3 [dtk] [KB] |");
+  Serial.println("           S4 [dtk] [rate] | NORMAL | STATUS");
+  Serial.println("           (Serial Monitor ini, atau topik iot/cmd/*)");
+  Serial.println();
+}
+
+void loop() {
+  rawatKoneksi();
+  bacaSerial();
+
+  if (!mqtt.connected()) { delay(100); return; }
+
+  switch (mode) {
+    case MD_BANJIR:   loopBanjir();   break;
+    case MD_BURST:    loopBurst();    break;
+    case MD_OVERSIZE: loopOversize(); break;
+    default:          loopNormal();   break;
   }
 }

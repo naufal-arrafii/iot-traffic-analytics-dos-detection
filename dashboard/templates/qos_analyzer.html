@@ -1,0 +1,56 @@
+{% extends "base.html" %}
+{% block title %}QoS Analyzer — MINT Dashboard{% endblock %}
+{% block content %}
+
+<h2 class="sec">QoS Analyzer
+  <a class="helpchip" href="/qos-app/" target="_blank" rel="noopener">Buka layar penuh ↗</a>
+</h2>
+<p style="color:var(--muted);font-size:13px;margin:-6px 0 14px">
+  Analisis Quality of Service (throughput, packet loss, delay, jitter &mdash; klasifikasi TIPHON)
+  dari capture Wireshark <code>.pcap</code> / <code>.pcapng</code> / <code>.csv</code>, plus pengujian
+  Tip: file <code>.pcap</code> hasil <b>Sesi &amp; Dataset</b> bisa langsung dianalisis di sini.
+</p>
+
+{% if qos.ok and qos.peringatan %}
+<div class="panel" style="border-color:var(--amber,#fbbf24);margin-bottom:12px;padding:10px 14px;font-size:13px">
+  <b>Perhatian:</b> {{ qos.peringatan }}
+</div>
+{% endif %}
+{% if qos.ok %}
+<div class="panel" style="padding:0;overflow:hidden">
+  <iframe id="qosFrame" src="/qos-app/?embed=1" title="MINT QoS Analyzer"
+          style="width:100%;height:calc(100vh - 150px);min-height:560px;border:0;display:block;background:var(--panel)"></iframe>
+</div>
+{% else %}
+<div class="panel" style="border-color:var(--amber,#fbbf24)">
+  <h3>QoS Analyzer belum bisa dimuat</h3>
+  <p style="margin:6px 0 10px"><b>{{ qos.pesan }}</b></p>
+  {% if qos.detail %}<pre style="white-space:pre-wrap;font-size:12px;color:var(--muted);background:var(--panel2);
+       border:1px solid var(--line);border-radius:8px;padding:10px">{{ qos.detail }}</pre>{% endif %}
+  <p style="color:var(--muted);font-size:13px;margin-top:10px">
+    Bagian dashboard MINT yang lain tetap berjalan normal. Setelah diperbaiki, mulai ulang
+    <code>jalankan_dashboard.bat</code> lalu buka menu ini lagi.</p>
+</div>
+{% endif %}
+
+{% endblock %}
+
+{% block scripts %}
+{% if qos.ok %}
+<script>
+(function(){
+  var f = document.getElementById('qosFrame');
+  if(!f) return;
+  function kirim(){
+    try{
+      f.contentWindow.postMessage({type:'mint-theme',
+        theme: document.documentElement.getAttribute('data-theme') || 'dark'}, location.origin);
+    }catch(e){}
+  }
+  f.addEventListener('load', kirim);
+  new MutationObserver(kirim).observe(document.documentElement,
+    {attributes:true, attributeFilter:['data-theme']});
+})();
+</script>
+{% endif %}
+{% endblock %}

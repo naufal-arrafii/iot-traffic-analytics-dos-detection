@@ -65,7 +65,7 @@ def build_cmd(iface=None, pcap=None, extra=None):
     if pcap:
         cmd += ["-r", pcap, "-n"]
     else:
-        cmd += ["-i", str(iface), "-f", "port 1883"]
+        cmd += ["-i", str(iface), "-f", "port 1883", "-l"]
     cmd += ["-T", "fields"] + sum([["-e", f] for f in FIELDS], [])
     cmd += ["-E", "separator=/t", "-E", "occurrence=f"]
     if extra:

@@ -1,0 +1,10 @@
+waktu,device,mac_address,scenario,packet_count,byte_count,packet_rate,connection_count,protocol,topic,payload_size,kondisi_traffic,keterangan_anomali
+29-11-2026 11:24:53,192.168.7.103,e0:8c:fe:5c:9e:00,BASE,2,208,2,1,MQTT,iot/jarak,87,NORMAL,Tidak ada metrik yang melebihi threshold
+29-11-2026 11:24:54,192.168.7.103,e0:8c:fe:5c:9e:00,BASE,2,208,2,1,MQTT,iot/jarak,87,NORMAL,Tidak ada metrik yang melebihi threshold
+29-11-2026 11:24:55,192.168.7.103,e0:8c:fe:5c:9e:00,BASE,2,208,2,1,MQTT,iot/jarak,87,NORMAL,Tidak ada metrik yang melebihi threshold
+29-11-2026 11:24:56,192.168.7.102,d4:e9:f4:65:07:7c,BASE,1,150,1,1,MQTT,iot/suhu,84,NORMAL,Tidak ada metrik yang melebihi threshold
+29-11-2026 11:24:56,192.168.7.103,e0:8c:fe:5c:9e:00,BASE,2,208,2,1,MQTT,iot/jarak,87,NORMAL,Tidak ada metrik yang melebihi threshold
+29-11-2026 11:24:57,192.168.7.102,d4:e9:f4:65:07:7c,BASE,4,220,4,1,MQTT,iot/suhu,,NORMAL,Tidak ada metrik yang melebihi threshold
+29-11-2026 11:24:57,192.168.7.103,e0:8c:fe:5c:9e:00,BASE,2,208,2,1,MQTT,iot/jarak,87,NORMAL,Tidak ada metrik yang melebihi threshold
+29-11-2026 11:24:57,192.168.7.104,38:18:2b:b1:d4:c8,BASE,3,166,3,1,MQTT,iot/kamera,,NORMAL,Tidak ada metrik yang melebihi threshold
+29-11-2026 11:24:57,192.168.7.105,d4:e9:f4:65:8d:44,BASE,5,347,5,1,MQTT,iot/cahaya,59,NORMAL,Tidak ada metrik yang melebihi threshold

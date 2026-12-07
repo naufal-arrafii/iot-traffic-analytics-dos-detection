@@ -2,32 +2,28 @@
 {% block title %}Pengaturan — MINT Dashboard{% endblock %}
 {% block content %}
 
-<h2 class="sec">Threshold Deteksi (Live)</h2>
+<h2 class="sec">Threshold Deteksi</h2>
 <div class="panel">
   <p style="font-size:13px;color:var(--muted);line-height:1.6;margin-bottom:14px">
-    Threshold dihitung otomatis dari baseline:
-    <b>median + k&middot;1,4826&middot;MAD</b> (k=3) per node per metrik.
-    Nilai di bawah bisa Anda ubah manual — setelah <b>SIMPAN</b>, perubahan
-    <b>langsung berlaku tanpa restart</b>: status node, garis threshold pada
-    grafik (PPS / B/s / ukuran paket), dan warna kartu node akan mengikuti
-    dalam 1&ndash;2 detik.
+    PPS dan BPS untuk semua ESP32. Threshold payload hanya untuk ESP32-CAM.
+    Kalibrasi BASE: <b>rata-rata (&mu;) + 3&sigma;</b>.
     {% if role != 'admin' %}<span style="color:var(--amber)">Hanya admin yang dapat
     menyimpan perubahan.</span>{% endif %}
   </p>
   <div class="tscroll">
     <table id="thrtab">
       <thead><tr><th>Node</th><th>Metrik</th><th>Threshold</th>
-        <th>Nilai live (15 dtk)</th><th>Kalibrasi asal</th><th>Status</th></tr></thead>
+        <th>Nilai (15 dtk)</th><th>Sumber</th><th>Status</th></tr></thead>
       <tbody><tr><td colspan="6" class="empty">memuat…</td></tr></tbody>
     </table>
   </div>
   <div class="btnrow">
     <button class="btn primary" id="btnThrSave" onclick="simpanThr()" {% if role != 'admin' %}disabled{% endif %}>
       <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M19 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11l5 5v11a2 2 0 0 1-2 2z"/><polyline points="17 21 17 13 7 13 7 21"/><polyline points="7 3 7 8 15 8"/></svg>
-      SIMPAN &amp; BERLAKAN LANGSUNG</button>
+      SIMPAN THRESHOLD</button>
     <button class="btn" id="btnThrReset" onclick="resetThr()" {% if role != 'admin' %}disabled{% endif %}>
       <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="1 4 1 10 7 10"/><path d="M3.51 15a9 9 0 1 0 2.13-9.36L1 10"/></svg>
-      Kalibrasi ulang dari BASE</button>
+      Kalibrasi dari BASE</button>
     <span class="msg" id="thrmsg"></span>
   </div>
   <div class="hint" id="thrinfo">–</div>
@@ -67,8 +63,7 @@
       <div class="hrow"><span>Kirim pesan uji</span>
         <button class="btn small" id="btnTg">Kirim Pesan Tes</button></div>
       <div class="msg" id="tgmsg"></div>
-      <div class="hint">Alert PPS+BPS per perangkat digabung menjadi satu pesan;
-        pesan pemulihan (RECOVERY) juga dikirim.</div>
+      <div class="hint">Notifikasi dikirim saat anomali dan pemulihan terdeteksi.</div>
     </div>
   </div>
 </div>
@@ -106,8 +101,8 @@
 {% block scripts %}
 <script>
 /* ============================ THRESHOLD LIVE (v9.2.5) ============================ */
-const METRIK = {pps: 'PPS (pesan/dtk)', bps: 'BPS (byte/dtk)',
-                avg_pkt_size: 'Ukuran payload (byte)'};
+const METRIK = {pps: 'PPS (paket/dtk)', bps: 'BPS (byte/dtk)',
+                avg_pkt_size: 'Payload maksimum (15 dtk, byte)'};
 let THRDATA = null;
 
 async function muatThr(){
@@ -122,12 +117,12 @@ async function muatThr(){
     const namaNode = {};
     reg.forEach(n => namaNode[n.ip] = `${n.name} · ${n.sensor}`);
     const rows = [];
-    Object.keys(devs).sort().forEach(ip => {
+    Object.keys(devs).filter(ip => ip !== j.broker_ip).sort().forEach(ip => {
       const lv = live[ip] || {};
       const st = (window._mintState || {}).nodes || {};
       const nodeInfo = st[ip] || {};
-      Object.keys(METRIK).forEach(m => {
-        const slot = devs[ip][m] || {};
+      Object.keys(METRIK).filter(m => devs[ip][m] && devs[ip][m].threshold != null).forEach(m => {
+        const slot = devs[ip][m];
         const thr = slot.threshold;
         const val = lv[m] != null ? lv[m] : null;
         const hot = (thr && val != null && val > thr);
@@ -135,28 +130,29 @@ async function muatThr(){
           <tr>
             <td><b>${esc(namaNode[ip] || ip)}</b><br>
                 <span class="mono" style="color:var(--muted)">${esc(ip)}</span></td>
-            <td>${METRIK[m]}${slot.median != null
-                ? `<br><span style="color:var(--muted);font-size:11px">median ${fmt(slot.median)}</span>` : ''}</td>
+            <td>${METRIK[m]}${slot.mean != null
+                ? `<br><span style="color:var(--muted);font-size:11px">rata-rata ${fmt(slot.mean)}</span>` : ''}</td>
             <td><input class="thrinput" name="thr_${ip.replace(/\./g,'-')}_${m}"
                        value="${thr ?? ''}" ${role_admin ? '' : 'disabled'}></td>
             <td class="numcell ${hot ? 'hot' : ''}">${val != null
-                ? (m === 'pps' ? Math.round(val*10)/10 : fmt(val)) : '–'}</td>
+                ? (m === 'pps' ? Number(val).toFixed(2) : m === 'avg_pkt_size' ? Number(val).toLocaleString('id-ID') + ' B' : fmt(val)) : '–'}</td>
             <td class="mono" style="color:var(--muted)">${slot.manual
-                ? 'manual' : (slot.median != null ? 'kalibrasi BASE' : '–')}</td>
-            <td>${nodeInfo.status === 'ALERT'
-                ? '<span class="pill alert">ALERT</span>'
-                : (val != null ? '<span class="pill ok">OK</span>' : '<span class="pill off">–</span>')}</td>
+                ? 'manual' : (slot.mean != null ? 'kalibrasi BASE' : '–')}</td>
+            <td>${val == null || thr == null || Number(thr) <= 0
+                ? '<span class="pill off">–</span>'
+                : (hot ? '<span class="pill alert">MELEBIHI</span>' : '<span class="pill ok">NORMAL</span>')}</td>
           </tr>`);
       });
     });
     $('thrtab').querySelector('tbody').innerHTML = rows.join('')
-      || '<tr><td colspan="6" class="empty">thresholds.json belum terkalibrasi — rekam sesi BASE lalu tekan "Kalibrasi ulang dari BASE"</td></tr>';
+      || '<tr><td colspan="6" class="empty">thresholds.json belum terkalibrasi — rekam sesi BASE lalu tekan "Kalibrasi dari BASE"</td></tr>';
     const t = j.thresholds || {};
     $('thrinfo').innerHTML =
-      `Sumber: <b>${esc((t.source_csv||[]).join(', ') || 'belum ada')}</b> · ` +
-      `${t.n_windows ?? 0} window · k=${(t.params||{}).k ?? 3} · ` +
+      `Sumber: <b>${esc((t.source_baseline||t.source_csv||[]).map(x => x.replace(/\\/g, '/').split('/').pop()).join(', ') || 'belum ada')}</b> · ` +
+      `${t.n_windows ?? 0} detik sampel · k=${(t.params||{}).k ?? 3} · ` +
       (t.manual ? `<span style="color:var(--amber)">pernah diubah manual ${esc(t.manual_ts||'')}</span> · ` : '') +
-      `recovery ${(t.params||{}).recovery_s ?? 60} dtk · cooldown ${(t.params||{}).cooldown_s ?? 30} dtk`;
+      `recovery ${(t.params||{}).recovery_s ?? 60} dtk · cooldown ${(t.params||{}).cooldown_s ?? 30} dtk` +
+      (t.legacy_thresholds_need_recalibration ? ' · <b>Kalibrasi BASE diperlukan</b>' : '');
     $('abroker').textContent = (j.broker_ip || '–') + ':1883';
   }catch(e){ /* coba lagi di tick berikutnya */ }
 }
@@ -182,8 +178,7 @@ async function simpanThr(){
 async function resetThr(){
   const msg = $('thrmsg');
   if(!role_admin){ msg.className='msg err'; msg.textContent='Hanya admin.'; return; }
-  if(!confirm('Threshold semua node akan dihitung ulang dari data/dataset_BASE.csv ' +
-              '(median + 3·1,4826·MAD). Perubahan manual hilang. Lanjutkan?')) return;
+  if(!confirm('Kalibrasi 9 threshold dari data/baseline_tshark_BASE.json? Nilai manual akan diganti.')) return;
   msg.className = 'msg info'; msg.textContent = 'Mengkalibrasi ulang…';
   try{
     const r = await jfetch('/api/thresholds/reset', {

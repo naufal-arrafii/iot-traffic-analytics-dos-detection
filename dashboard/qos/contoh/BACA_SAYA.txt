@@ -1,0 +1,4 @@
+Contoh berkas untuk mencoba menu QoS (dari MINT QoS Analyzer V8):
+  contoh_capture.pcap / contoh_wireshark.csv  -> menu "02 Analisis QoS"
+  mqtt/qosX_publisher.log + qosX_subscriber.log (X = 0 atau 1)
+  mqtt/mqtt_qos0.pcap, mqtt_qos1.pcap         -> menu "03 MQTT QoS Testing"

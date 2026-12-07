@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """MINT - Jalankan 1 sesi pengujian berlabel (adaptasi run_session.py IoT Traffic Monitor).
 
-  *** CATATAN v9.2.5: skrip ini LEGACY (butuh tshark/Wireshark). ***
+  Skrip capture asli (butuh tshark/Wireshark + Npcap).
   Cara utama merekam sesi sekarang adalah menu "Sesi & Dataset" di dashboard
   (http://localhost:5000/sesi) — perekam mandiri murni Python yang MENJAMIN
   PCAP + CSV terisi tanpa tshark. Skrip ini tetap disediakan untuk laptop

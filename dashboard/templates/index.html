@@ -11,34 +11,35 @@
   <div class="card"><div class="lbl">Node terhubung</div>
     <div class="val" id="nonline">–</div>
     <div class="sub" id="nonlinesub">dari – node terdaftar</div></div>
-  <div class="card"><div class="lbl">Total PPS (publish/detik)</div>
+  <div class="card"><div class="lbl">Total PPS (paket/detik)</div>
     <div class="val" id="pps">–</div>
     <div class="sub" id="ppssub"></div></div>
   <div class="card"><div class="lbl">Total BPS (byte/detik)</div>
     <div class="val" id="bps">–</div>
     <div class="sub" id="bpssub"></div></div>
-  <div class="card"><div class="lbl">Ukuran payload rata-rata</div>
+  <div class="card"><div class="lbl">Payload Kamera</div>
     <div class="val" id="avgpkt">–</div>
-    <div class="sub" id="avgpktsub">jendela 15 dtk · responsif S3</div></div>
+    <div class="sub" id="avgpktsub">Maksimum per pesan · 15 dtk</div></div>
   <div class="card alert"><div class="lbl">Alert aktif</div>
     <div class="val" id="nalert">–</div>
     <div class="sub" id="nalertsub"></div></div>
 </div>
 
 <h2 class="sec">Node
-  <a class="helpchip" href="/nodes">Detail semua node →</a>
+  <a class="helpchip" href="/nodes">Lihat semua →</a>
   <a class="helpchip" href="/bantuan#node">Apa artinya?</a>
 </h2>
 <div class="ncards" id="nodes"><div class="empty">memuat…</div></div>
 
-<h2 class="sec">Grafik PPS Live (per node)
-  <a class="helpchip" href="/pps">Grafik detail 1 dtk →</a>
-  <a class="helpchip" href="/bantuan#metrik">Pelajari metrik →</a>
+<h2 class="sec">Grafik PPS per Node (1 dtk)
+  <a class="helpchip" href="/pps">Grafik detail →</a>
+  <a class="helpchip" href="/bantuan#metrik">Info metrik →</a>
 </h2>
 <div class="panel">
   <div class="legend" id="legend"><span class="li">menunggu data…</span></div>
   <canvas id="chart" style="width:100%;height:230px;display:block"></canvas>
 </div>
+
 
 <div class="grid2">
   <div>
@@ -93,6 +94,11 @@
   @media(max-width:920px){.grid2{grid-template-columns:1fr}}
   .legend{display:flex;gap:14px;flex-wrap:wrap;font-size:12px;color:var(--muted);margin-bottom:8px}
   .legend .li{display:flex;align-items:center;gap:6px}
+  .traffic-distribution-panel{padding:14px 18px}
+  .traffic-distribution-top{font-size:11px;color:var(--muted);text-align:right;min-height:16px}
+  .traffic-distribution-canvas{width:100%;height:220px;display:block}
+  .traffic-distribution-legend{justify-content:center;align-items:center;gap:8px 16px;margin:10px auto 4px;text-align:center}
+
   .legend .sw{width:10px;height:10px;border-radius:3px;display:inline-block}
   .legend .lv{font-family:Consolas,monospace;color:var(--text);font-weight:600}
   .legend .lv.hot{color:var(--red)}
@@ -119,8 +125,7 @@ function nodeColor(ip){
 }
 let hist = [];
 const MAXPTS = 90;
-let THR = 0;   // threshold pps (min antar node) — garis putus merah
-const TICK_MS = 2000;   // interval poll Beranda
+const TICK_MS = 1000;   // interval poll Beranda: 1 detik
 const GROW_MS = 750;    // durasi titik baru "tumbuh"
 let lastTick = 0;       // ditandai tiap data masuk (untuk animasi)
 
@@ -130,7 +135,7 @@ function drawChart(){
   const {ctx, w, h} = c;
   if(hist.length < 2){
     ctx.fillStyle = cssVar('--chart-text'); ctx.font = '12px Segoe UI';
-    ctx.fillText('menunggu data metrik… (kirim pesan dari node / jalankan serangan)', 12, 26);
+    ctx.fillText('Menunggu data traffic…', 12, 26);
     return;
   }
   const padL=40, padR=16, padT=16, padB=22;
@@ -141,7 +146,6 @@ function drawChart(){
   /* ---- skala ---- */
   let maxv = 1, peak = 0;
   hist.forEach(pt => pt.rows.forEach(r => { if(r.pps > maxv) maxv = r.pps; if(r.pps > peak) peak = r.pps; }));
-  if(THR && THR > maxv) maxv = THR;
   maxv = Math.max(Math.ceil(maxv*1.15), 5);
   const I = TICK_MS/1000;
   const t0 = hist[0].t, t1 = hist[hist.length-1].t;
@@ -156,7 +160,7 @@ function drawChart(){
     ctx.strokeStyle = cssVar('--chart-grid');
     ctx.beginPath(); ctx.moveTo(padL,y); ctx.lineTo(w-padR,y); ctx.stroke();
     ctx.fillStyle = cssVar('--chart-text');
-    ctx.fillText(String(Math.round(v)), 4, y+3);
+    ctx.fillText(Number(v.toFixed(2)).toLocaleString('id-ID',{maximumFractionDigits:2}), 4, y+3);
   }
   const hhmmss = t => new Date(t*1000).toLocaleTimeString('id-ID',{hour12:false});
   ctx.fillStyle = cssVar('--chart-text');
@@ -164,22 +168,13 @@ function drawChart(){
     const t = t0 + span*g/3, x = X(t);
     ctx.fillText(hhmmss(t), Math.min(Math.max(x-24, padL-16), w-padR-48), h-6);
   }
-  /* ---- garis threshold putus-putus ---- */
-  if(THR && THR > 0 && THR < maxv){
-    const y = Y(THR);
-    ctx.strokeStyle = MINTS.hexA(cssVar('--red'), 0.75); ctx.setLineDash([6,5]); ctx.lineWidth = 1.2;
-    ctx.beginPath(); ctx.moveTo(padL,y); ctx.lineTo(w-padR,y); ctx.stroke();
-    ctx.setLineDash([]);
-    ctx.fillStyle = cssVar('--red');
-    ctx.fillText('thr ' + THR, w-padR-38, y-4);
-  }
   /* ---- kurva per node: EMA + spline + glow + area gradient ---- */
   const series = {};
   hist.forEach(pt => pt.rows.forEach(r => { (series[r.ip] = series[r.ip]||[]).push([pt.t, r.pps]); }));
   Object.entries(series).forEach(([ip, arr]) => {
     if(arr.length < 2) return;
     const col = nodeColor(ip);
-    let ys = MINTS.ema(arr.map(pp => Y(pp[1])), 0.55);   // nilai -> piksel (Y afirm)
+    let ys = arr.map(pp => Y(pp[1])); // titik aktual, tanpa EMA
     let xs = arr.map(pp => X(pp[0]));
     if(grow < 1){
       // titik terakhir tumbuh mulus dari titik sebelumnya
@@ -191,29 +186,24 @@ function drawChart(){
     MINTS.strokeGlow(ctx, xs, ys, col, 2.2);
     MINTS.dot(ctx, xs[xs.length-1], ys[ys.length-1], col, nowMs/1000, 3);
   });
-  /* ---- label puncak di pojok kanan atas ---- */
-  if(peak > 0){
-    ctx.fillStyle = cssVar('--chart-text'); ctx.font = '10px Segoe UI';
-    const s = 'puncak ' + (Math.round(peak*10)/10) + ' pps';
-    ctx.fillText(s, w-padR-ctx.measureText(s).width-4, padT+2);
-  }
+  /* label puncak disembunyikan sesuai permintaan */
 }
 
 /* ============================ KARTU NODE (PPS BESAR + IP) ============================ */
 const fmtPps = v => (typeof v === 'number' && !Number.isInteger(v))
                     ? v.toFixed(1) : String(v || 0);
-function nodeCard(n){
+function nodeCard(n, active){
   const on = n.presence === 'ONLINE';
   const cls = n.status === 'ALERT' ? 'alert' : (on ? 'on' : 'off');
   const isCam = n.photo || /kamera|cam/i.test(n.sensor + n.topic);
-  const thr = (n.thresholds||{}).pps || 0;
-  const hot = on && thr && n.pps > thr;
-  // nilai PPS besar (instan, jendela 1 dtk) — merah saat lewat threshold
+  const pps = Number(n.pps || 0);
+  const hot = on && n.status === 'ALERT';
+  // Tampilan 1 detik; status tetap hasil deteksi.
   let val;
   if(!on){
     val = `<span class="offv">OFFLINE${n.last_msg_age!=null?' · terakhir '+ago(n.last_msg_age):''}</span>`;
   } else {
-    val = `${fmtPps(n.pps)} <span class="unit">PPS</span>` +
+    val = `${active && n.first_seen ? fmtPps(pps) : '–'} <span class="unit">PPS</span>` +
           (n.status === 'ALERT' ? '<span class="unit" style="color:var(--red);font-weight:700">ALERT</span>' : '');
   }
   // baris sekunder: nilai sensor live / info foto
@@ -229,12 +219,17 @@ function nodeCard(n){
       sub = `<span>${esc(n.readings.text)}</span>`;
     }
   }
-  const cam = (isCam && on) ? `
+  if(isCam && on && active){
+    const has = n.payload_available_15s;
+    const last = n.last_payload_size;
+    sub += `<span style="flex-basis:100%">Payload MQTT: ${has ? fmt(n.avg_pkt_size_15s)+' (maks. 15 dtk)' : last ? fmt(last)+' (terakhir · '+ago(n.last_payload_age)+')' : '–'}</span>`;
+  }
+  const cam = (isCam && on && n.photo) ? `
     <div class="cam">
       <img id="cam-${esc(n.ip)}" alt="foto terakhir" src="/api/photo?topic=${encodeURIComponent(n.topic)}">
       <span class="live">LIVE</span>
     </div>` : (isCam ? `
-    <div class="cam"><span class="nocam">kamera offline</span></div>` : '');
+    <div class="cam"><span class="nocam">${on ? 'Menunggu foto…' : 'kamera offline'}</span></div>` : '');
   return `
   <div class="ncard ${cls} ${on?'on':''}">
     <div class="nhead">
@@ -249,7 +244,7 @@ function nodeCard(n){
     <div class="nfoot">
       <span class="monoip">${esc(n.ip)}</span>
       <span>${esc(n.topic)}</span>
-      <span>${n.last_msg_age != null ? 'pesan '+ago(n.last_msg_age)+' · ' : ''}${fmtRate(n.bps)}</span>
+      <span>${n.last_msg_age != null ? 'pesan '+ago(n.last_msg_age)+' · ' : ''}${active && n.first_seen ? fmtRate(n.bps) : '–'}</span>
       ${n.presence_src ? `<span class="src">via ${esc(n.presence_src)}</span>` : ''}
     </div>
   </div>`;
@@ -267,7 +262,7 @@ function renderHealth(s){
         <span class="l" style="font-size:11.5px">${note}</span><span></span></div>` : ''}`;
   const src = s.metric_source || {};
   rows.push(ok('Sumber metrik (PPS/BPS)',
-    !!src.source, src.label || 'menunggu data pertama…'));
+    !!src.source, src.label || 'Menunggu data…'));
   rows.push(ok('MQTT cache (sensor live)',
     s.mqtt_cache.connected, s.mqtt_cache.connected
       ? `${s.mqtt_cache.rx_count} pesan diterima` : 'broker tidak terjangkau'));
@@ -286,60 +281,50 @@ async function tick(){
     const s = await r.json();
     const b = $('banner');
     const atk = s.attack || {};
-    if(atk.running){
-      b.className = 'banner SERANGAN';
-      $('sysmsg').textContent = `UJI SERANGAN ${atk.kode} BERJALAN (${atk.elapsed||0} dtk)`;
-      $('scen').textContent = 'dari menu Serangan — pantau grafik di bawah';
-    } else {
-      b.className = 'banner ' + (s.system==='SERANGAN TERDETEKSI'?'SERANGAN':
-                                 s.system==='NORMAL'?'NORMAL':'MENUNGGU');
-      $('sysmsg').textContent = s.system;
-      $('scen').textContent = s.scenario ? '→ '+s.scenario :
-        (s.system==='MENUNGGU DATA' ? 'menunggu pesan pertama dari node / analyzer' : '');
-    }
+    b.className = 'banner ' + (s.system==='ANOMALI TERDETEKSI'?'SERANGAN':
+                               s.system==='NORMAL'?'NORMAL':'MENUNGGU');
+    $('sysmsg').textContent = s.system;
+    $('scen').textContent = atk.running ? `Uji ${atk.kode} sedang berjalan — bukan bukti deteksi` :
+        !s.analyzer_active ? 'Menunggu paket Tshark' : !s.thresholds_ready ? 'Rekam BASE dan kalibrasi threshold' : '';
     $('nonline').textContent = s.global.online;
     $('nonlinesub').textContent = `dari ${s.global.devices} node terpantau`;
-    $('pps').textContent = s.global.pps_15s != null ? s.global.pps_15s : s.global.pps;
-    $('ppssub').textContent = 'rata-rata 15 dtk — ' + ((s.metric_source||{}).label || '');
-    $('bps').textContent = fmtRate(s.global.bps_15s != null ? s.global.bps_15s : s.global.bps);
-    $('bpssub').textContent = 'rata-rata 15 dtk — ' + ((s.metric_source||{}).label || '');
-    const avgNodes = Object.values(s.nodes).filter(n => n.registered && n.presence === 'ONLINE');
-    const avgPkt = avgNodes.length
-      ? Math.round(avgNodes.reduce((a, n) => a + (n.avg_pkt_size_15s || 0), 0) / avgNodes.length)
-      : 0;
-    $('avgpkt').textContent = fmt(avgPkt);
-    const avgThr = avgNodes.map(n => (n.thresholds||{}).avg_pkt_size || 0).filter(v => v > 0);
-    $('avgpktsub').textContent = avgThr.length
-      ? `jendela 15 dtk · thr maks ${fmt(Math.max(...avgThr))}`
-      : 'jendela 15 dtk · responsif S3';
+    $('pps').textContent = !s.analyzer_active ? '–' : s.global.pps;
+    $('ppssub').textContent = 'window 1 dtk — ' + ((s.metric_source||{}).label || '');
+    $('bps').textContent = !s.analyzer_active ? '–' : fmtRate(s.global.bps);
+    $('bpssub').textContent = 'window 1 dtk — ' + ((s.metric_source||{}).label || '');
+    const cam = Object.values(s.nodes).find(n => n.registered &&
+      /cam|kamera/i.test([n.name,n.sensor,n.topic].join(' ')));
+    const camPayload = cam && cam.presence === 'ONLINE' ? Number(cam.avg_pkt_size_15s) : NaN;
+    const fresh = s.analyzer_active && cam && cam.payload_available_15s && camPayload > 0;
+    const last = s.analyzer_active && cam && cam.presence === 'ONLINE' && cam.last_payload_size;
+    $('avgpkt').textContent = fresh ? fmt(camPayload) : last ? fmt(last) : '–';
+    $('avgpktsub').textContent = fresh ? 'Maksimum per pesan · 15 dtk' : last
+      ? 'Payload terakhir · ' + ago(cam.last_payload_age) : 'Belum ada payload terukur';
     const nAl = Object.values(s.nodes).filter(n=>n.status==='ALERT').length;
     $('nalert').textContent = nAl;
-    $('nalertsub').textContent = nAl ? 'lihat Anomali & Dataset' : 'tidak ada serangan';
+    $('nalertsub').textContent = nAl ? 'lihat Anomali' : 'tidak ada alert';
 
-    // histori grafik + legenda bernilai live — v9.2.5: jendela 15 dtk agar
-    // lonjakan S1/S3/S4 terlihat dalam 1-2 detik (dulu rata-rata 2 mnt)
-    const rows = Object.values(s.nodes).map(n => ({ip:n.ip, name:n.name, pps:n.pps_15s||0, hot:n.status==='ALERT'}))
+    const rows = Object.values(s.nodes).map(n => ({ip:n.ip, name:n.name,
+      pps:n.pps||0, thr:Number((n.thresholds||{}).pps)||0, hot:n.status==='ALERT'}))
                                      .sort((a,c) => a.name.localeCompare(c.name));
-    hist.push({t: Date.now()/1000, rows});
-    if(hist.length > MAXPTS) hist.shift();
-    lastTick = performance.now();          // mulai animasi titik baru
-    const thrs = Object.values(s.nodes).map(n => ((n.thresholds||{}).pps)||0).filter(v => v > 0);
-    THR = thrs.length ? Math.min(...thrs) : 0;
+    hist = MINTS.trafficHistory(s, MAXPTS);
+    lastTick = 0; // tampilkan titik asli tanpa interpolasi animasi nilai
     $('legend').innerHTML = rows.map(r =>
       `<span class="li"><span class="sw" style="background:${nodeColor(r.ip)}"></span>${esc(r.name)} ` +
-      `<span class="lv ${r.hot?'hot':''}">${Math.round(r.pps*10)/10}</span></span>`
+      `<span class="lv ${r.hot?'hot':''}">${s.analyzer_active ? r.pps : '–'}</span>` +
+      '</span>' 
     ).join('') || '<span class="li">menunggu data…</span>';
     drawChart();
 
     // kartu node minimalis
-    $('nodes').innerHTML = Object.values(s.nodes).map(nodeCard).join('')
+    $('nodes').innerHTML = Object.values(s.nodes).map(n => nodeCard(n, s.analyzer_active)).join('')
                          || '<div class="empty">belum ada node — cek devices.json</div>';
 
     // log deteksi
     $('log').innerHTML = s.alerts.slice().reverse().map(a => `
       <div class="row ${a.kind}">
         <div class="t">${esc(a.time)} · ${esc(a.device)} (${esc(a.mac)})</div>
-        <b>${esc(a.type)}</b> ${esc(a.metric)} = ${fmt(a.value)}
+        <b>${esc(a.type)}</b> ${esc(({pps:"PPS rata-rata 15 dtk",bps:"BPS rata-rata 15 dtk",avg_pkt_size:"Payload maksimum 15 dtk"})[a.metric] || a.metric)} = ${fmt(a.value)}
         &gt; thr ${fmt(a.threshold)} <span class="tag">(${a.ratio}x)</span>
         ${a.hint?'<div class="tag">'+esc(a.hint)+'</div>':''}
       </div>`).join('') || '<div class="row"><span class="t">belum ada event</span></div>';
@@ -359,7 +344,7 @@ setInterval(() => {
 }, 10000);
 
 tick();
-setInterval(tick, 2000);
-MINTS.rafLoop(drawChart);   // render 60fps: aliran + denyut + kurva halus
+setInterval(tick, 1000);
+MINTS.rafLoop(() => { drawChart(); });
 </script>
 {% endblock %}

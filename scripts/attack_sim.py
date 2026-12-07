@@ -184,7 +184,7 @@ def main():
                     help=f"IP broker (default dari devices.json: {broker_dari_registry()})")
     ap.add_argument("--port", type=int, default=1883)
     ap.add_argument("--target", default=None,
-                    help="topik target (default: iot/suhu; S4 = 4 topik node)")
+                    help="topik target (S3 khusus iot/kamera; S4 = 4 topik node)")
     ap.add_argument("--rate", type=int, default=None,
                     help="pesan per detik (default per skenario)")
     ap.add_argument("--duration", type=int, default=None,
@@ -205,6 +205,8 @@ def main():
         return
 
     cfg = dict(skenario[args.skenario])
+    if args.skenario == "S3" and args.target not in (None, "iot/kamera"):
+        ap.error("S3 hanya dapat diarahkan ke topik kamera (iot/kamera)")
     if args.target:
         cfg["target"] = args.target
     if args.rate:
@@ -236,7 +238,7 @@ def main():
         print(f"[SELESAI] total {cl.kirim} pesan dalam {durasi:.1f} dtk "
               f"(efektif {cl.kirim/durasi:.1f} msg/dtk)")
         cl.selesai()
-        print("[i] Cek dashboard (halaman Anomali & Dataset) dan alerts.jsonl "
+        print("[i] Cek dashboard (halaman Anomali) dan alerts.jsonl "
               "di laptop server untuk hasil deteksinya.")
 
 

@@ -1,0 +1,757 @@
+<!doctype html>
+<html lang="id">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>MINT QoS Analyzer {{ qos_label_versi }} — Analisis QoS TIPHON</title>
+<meta name="qos-base" content="{{ qos_base }}">
+<meta name="qos-versi" content="{{ qos_label_versi }}">
+<meta name="qos-csrf" content="{{ csrf_token() }}">
+<link rel="stylesheet" href="{{ url_for('qos.static', filename='style.css') }}">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='14' fill='%2322d3ee'/%3E%3Ctext x='32' y='43' font-size='34' font-weight='bold' text-anchor='middle' fill='%23042229' font-family='Arial'%3EM%3C/text%3E%3C/svg%3E">
+</head>
+<body class="dark{% if embed %} embed{% endif %}">
+<div class="layout">
+
+  <!-- ============ SIDEBAR ============ -->
+  <aside class="sidebar" id="sidebar">
+    <div class="brand">
+      <div class="logo">M</div>
+      <div class="brand-text">
+        <b>MINT <span>QoS ANALYZER</span></b>
+        <small>{{ qos_label_versi }} · NETWORK PERFORMANCE MONITORING</small>
+      </div>
+    </div>
+
+    <nav class="nav">
+      <span class="nav-group">Utama</span>
+      <button class="nav-btn active" data-view="beranda"><span class="n">01</span><span class="t">Beranda</span></button>
+      <button class="nav-btn" data-view="analisis"><span class="n">02</span><span class="t">Analisis QoS</span></button>
+
+      <span class="nav-group">Hasil Analisis</span>
+      <button class="nav-btn" data-view="dashboard"><span class="n">03</span><span class="t">Dashboard Hasil</span></button>
+      <button class="nav-btn" data-view="detail"><span class="n">04</span><span class="t">Detail Perhitungan</span></button>
+      <button class="nav-btn" data-view="data"><span class="n">05</span><span class="t">Data Paket</span></button>
+      <button class="nav-btn" data-view="matriks"><span class="n">06</span><span class="t">Matriks &amp; Klasifikasi</span></button>
+
+      <span class="nav-group">Sistem</span>
+      <button class="nav-btn" data-view="referensi"><span class="n">07</span><span class="t">Referensi &amp; Dasar QoS</span></button>
+      <button class="nav-btn" data-view="tentang"><span class="n">08</span><span class="t">Tentang</span></button>
+    </nav>
+
+    <div class="side-foot">
+      <button id="themeBtn" class="theme-btn"><span id="themeIcon"><svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M12 2v2"/><path d="M12 20v2"/><path d="m4.93 4.93 1.41 1.41"/><path d="m17.66 17.66 1.41 1.41"/><path d="M2 12h2"/><path d="M20 12h2"/><path d="m6.34 17.66-1.41 1.41"/><path d="m19.07 4.93-1.41 1.41"/></svg></span><span id="themeText">Mode Terang</span></button>
+      <small>Developed by Steven Chandra Wijaya<br>MINT QoS Analyzer · {{ qos_label_versi }}</small>
+    </div>
+  </aside>
+
+  <!-- ============ KONTEN ============ -->
+  <main class="content">
+
+    <!-- ===== VIEW 01: BERANDA ===== -->
+    <section id="view-beranda" class="view active">
+      <div class="hero compact">
+        <div class="eyebrow">MINT · IoT TRAFFIC ANALYTICS · {{ qos_label_versi }}</div>
+        <h1>Analisis kualitas jaringan dari hasil capture.</h1>
+        <p class="short">Unggah capture Wireshark untuk menghitung throughput, packet loss, delay, dan jitter
+        berdasarkan parameter TIPHON dari hasil capture jaringan.</p>
+      </div>
+
+      <div class="quick-grid">
+        <button class="quick card" data-goto="analisis">
+          <span class="q-ic"><svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 12h4l2 5 4-12 2 7h6"/></svg></span><b>Analisis QoS</b>
+          <small>PCAP · PCAPNG · CSV dari Wireshark</small>
+        </button>
+        <button class="quick card" data-goto="referensi">
+          <span class="q-ic"><svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20"/><path d="M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2z"/></svg></span><b>Referensi</b>
+          <small>2 jurnal, bisa dibaca langsung</small>
+        </button>
+      </div>
+
+      <div id="homeStats" hidden>
+        <div class="section-title home-title"><h2>Hasil analisis terakhir</h2>
+          <button class="btn secondary sm" data-goto="dashboard">Buka Dashboard Hasil →</button></div>
+        <div class="chips" id="homeChips"></div>
+        <div class="metric-grid" id="homeMetric"></div>
+      </div>
+      <div id="homeEmpty" class="card empty">
+        <p>Belum ada analisis pada sesi ini. Mulai dari menu <b>02 Analisis QoS</b>.</p>
+      </div>
+    </section>
+
+    <!-- ===== VIEW 02: ANALISIS ===== -->
+    <section id="view-analisis" class="view">
+      <div class="page-head"><h2>Analisis QoS</h2>
+        <span class="muted sm-note">PCAP · PCAPNG · CSV Wireshark · maks 200 MB</span></div>
+
+      <div class="card upload-card">
+        <form id="form">
+          <label class="drop" id="drop">
+            <input type="file" id="file" name="file" accept=".pcap,.pcapng,.csv,.cap">
+            <div class="upload-icon" id="uploadIcon">
+              <svg viewBox="0 0 24 24" width="24" height="24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 16V4"/><path d="M6 10l6-6 6 6"/><path d="M4 20h16"/></svg>
+            </div>
+            <b>Tarik file ke sini atau klik untuk memilih</b>
+            <small id="fileHint">Format dikenali dari isi file, bukan nama file</small>
+            <div class="drop-ripple" aria-hidden="true"></div>
+          </label>
+
+          <div class="opt-grid">
+            <div class="opt-box bw-box">
+              <label class="opt-label"><span class="dot" id="cfgDot"></span> Kapasitas Link / Bandwidth (opsional)</label>
+              <div class="cap-row bw-input-row">
+                <div class="mini-field" style="flex:1">
+                  <small>Nilai bandwidth</small>
+                  <input id="bwValue" type="number" min="0" step="any" placeholder="contoh: 1, 5, 10, 100">
+                </div>
+                <div class="mini-field">
+                  <small>Satuan</small>
+                  <select id="bwUnit">
+                    <option value="Kbps">Kbps</option>
+                    <option value="Mbps" selected>Mbps</option>
+                    <option value="Gbps">Gbps</option>
+                  </select>
+                </div>
+              </div>
+              <p class="cfg-text" id="cfgText">Isi bila ingin persentase &amp; kategori throughput dihitung.</p>
+              <small class="hint">Bila diisi, nilai ini dipakai LANGSUNG untuk analisis saat ini dan TIDAK
+              disimpan (fitur penyimpanan bandwidth permanen dihapus sejak V10). Bila dikosongkan,
+              aplikasi tetap menampilkan throughput aktual tanpa persentase/kategori — tidak menebak.
+              Konversi: 1 Kbps = 1.000 bps · 1 Mbps = 1.000.000 bps · 1 Gbps = 1.000.000.000 bps.</small>
+            </div>
+
+            <div class="opt-box">
+              <label class="opt-label">
+                <input type="checkbox" id="manualLoss"> Input manual packet loss (opsional)
+              </label>
+              <div class="cap-row loss-row" id="lossInputs" hidden>
+                <div class="mini-field"><small>Paket dikirim</small><input id="lossSent" name="loss_sent" type="number" min="0" step="1" placeholder="6090"></div>
+                <div class="mini-field"><small>Paket diterima</small><input id="lossReceived" name="loss_received" type="number" min="0" step="1" placeholder="6090"></div>
+              </div>
+              <small class="hint">Dipakai bila jumlah paket dikirim dan diterima diketahui, agar packet loss
+              dihitung sesuai rumus laporan. Tanpa input ini, aplikasi menampilkan indikator capture yang
+              dicantumkan terpisah dan tidak dianggap packet loss end-to-end.</small>
+            </div>
+
+            <!-- BARU V15: SUMBER DATA THROUGHPUT — 2 OPSI -->
+            <div class="opt-box">
+              <label class="opt-label"><span class="dot"></span> Sumber Data Throughput</label>
+              <div class="cap-row">
+                <div class="mini-field" style="flex:1">
+                  <small>Pilih sumber data</small>
+                  <select id="mqttFilter">
+                    <option value="mqtt" selected>MQTT — Semua Paket MQTT (Default)</option>
+                    <option value="all">Tanpa Filter Paket Data — Semua Paket</option>
+                  </select>
+                </div>
+              </div>
+              <small class="hint">Opsi 1 menghitung SELURUH paket MQTT yang terdeteksi (bukan hanya PUBLISH);
+              Opsi 2 menghitung SELURUH paket yang tertangkap dalam file capture tanpa membatasi protokol MQTT.
+              Total byte memakai ukuran frame (konsisten statistik Wireshark) dan durasi dihitung dari selisih
+              timestamp paket pertama dan terakhir pada sumber data yang dipilih. Pilihan ini HANYA memengaruhi
+              Throughput — Packet Loss, Delay, dan Jitter tetap dihitung dari seluruh paket. Hasilnya konsisten
+              antara Dashboard, Detail Perhitungan, PDF, dan CSV. Catatan: parsing mengikuti port standar
+              1883/8883 (dissection Wireshark default) dengan reassembly pesan MQTT yang terbelah di banyak
+              segmen TCP.</small>
+            </div>
+          </div>
+
+          <details class="bw-guide">
+            <summary><b>Panduan Menentukan Kapasitas Bandwidth</b>
+              <span class="pill p-out">klik untuk buka / tutup</span></summary>
+            <div class="bw-guide-body">
+              <p>Nilai bandwidth yang dimasukkan sebaiknya berdasarkan kapasitas jaringan yang benar-benar
+              digunakan saat pengujian. Tidak ada satu nilai bandwidth yang berlaku untuk semua jaringan.
+              Kapasitas dapat berbeda tergantung perangkat, access point/router, koneksi Wi-Fi, dan kondisi
+              jaringan.</p>
+
+              <p class="bw-guide-h"><b>A. Cara mengecek melalui Windows</b></p>
+              <p>Pengguna dapat membuka CMD dan menjalankan:</p>
+              <pre>netsh wlan show interfaces</pre>
+              <p>Perhatikan informasi: <b>Receive rate (Mbps)</b>, <b>Transmit rate (Mbps)</b>,
+              <b>Signal (%)</b>, dan <b>Channel</b>. Receive Rate dan Transmit Rate menunjukkan kecepatan
+              koneksi Wi-Fi yang sedang dinegosiasikan antara laptop dan access point. Angka tersebut
+              <b>bukan jaminan bandwidth aktual</b> yang selalu tersedia dan <b>bukan otomatis nilai
+              throughput</b> hasil pengujian.</p>
+
+              <p class="bw-guide-h"><b>B. Pengukuran yang lebih akurat untuk jaringan lokal (iperf3)</b></p>
+              <p>Kapasitas jaringan lokal dapat diukur menggunakan <b>iperf3</b> antara dua perangkat yang
+              terhubung ke jaringan yang sama: satu perangkat menjalankan iperf3 sebagai server, perangkat
+              lain menjalankan iperf3 sebagai client. Lakukan beberapa kali pengujian, catat hasil dalam
+              Mbps, lalu gunakan hasil pengukuran yang representatif (misalnya nilai median dari beberapa
+              pengujian). Pastikan posisi perangkat dan kondisi jaringan sesuai dengan skenario pengujian.</p>
+              <pre>Server  : iperf3 -s
+Client  : iperf3 -c IP_SERVER -t 30
+Dua arah: iperf3 -c IP_SERVER -t 30 -R</pre>
+              <p><b>IP_SERVER</b> harus diganti dengan IP perangkat yang menjalankan iperf3 server.
+              Untuk pengujian dua arah, lakukan pengujian tambahan dengan opsi reverse (<code>-R</code>).</p>
+
+              <p class="bw-guide-h"><b>C. Perbedaan bandwidth dan throughput</b></p>
+              <ul>
+                <li><b>Bandwidth</b> adalah kapasitas maksimum atau kapasitas link yang tersedia.</li>
+                <li><b>Throughput</b> adalah kecepatan data aktual yang berhasil ditransfer selama pengukuran.</li>
+                <li>Throughput hasil capture Wireshark tidak boleh otomatis dianggap sama dengan kapasitas bandwidth.</li>
+                <li>Nilai bandwidth yang dimasukkan digunakan sebagai pembanding untuk menghitung persentase
+                throughput, bukan untuk mengubah nilai throughput aktual.</li>
+              </ul>
+
+              <p class="bw-guide-h"><b>Contoh perhitungan</b></p>
+              <p>Kapasitas link terukur <b>20 Mbps</b>, throughput hasil analisis <b>5 Mbps</b> →
+              persentase throughput = (5 / 20) × 100% = <b>25%</b>. Angka tersebut hanya contoh perhitungan,
+              bukan standar wajib atau nilai yang harus selalu digunakan.</p>
+
+              <p class="bw-guide-h"><b>Catatan penting untuk pengujian MINT</b></p>
+              <p>Pengujian MINT menggunakan jaringan lokal Wi-Fi, access point, laptop server/broker MQTT,
+              dan empat node ESP32. Karena itu, kapasitas yang dipakai perlu mewakili jalur jaringan yang
+              benar-benar digunakan oleh komunikasi node dan server. Jangan menyarankan atau memakai hasil
+              Speedtest internet sebagai pengganti kapasitas jaringan lokal apabila komunikasi MQTT
+              berlangsung sepenuhnya di jaringan lokal.</p>
+            </div>
+          </details>
+
+          <div class="form-bottom">
+            <button class="primary" id="submitBtn" type="submit">Analisis QoS <span class="arr">→</span></button>
+            <small class="muted" id="sampleNote">Belum punya file? Folder <code>contoh/</code> berisi contoh pcap, pcapng, dan CSV.</small>
+          </div>
+        </form>
+
+        <div class="progress-wrap" id="progressWrap" hidden>
+          <div class="progress-track"><div class="progress-bar" id="progressBar"></div></div>
+          <ul class="upload-steps" id="uploadSteps">
+            <li id="stepUpload"><span class="step-ic"><svg viewBox="0 0 24 24" width="12" height="12" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 16V4"/><path d="M6 10l6-6 6 6"/><path d="M4 20h16"/></svg></span><span>Mengunggah file <b class="pct" id="upPct"></b></span></li>
+            <li id="stepRead"><span class="step-ic"><svg viewBox="0 0 24 24" width="12" height="12" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><path d="M14 2v6h6"/></svg></span><span>Membaca File</span></li>
+            <li id="stepAnalyze"><span class="step-ic"><svg viewBox="0 0 24 24" width="12" height="12" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m21 21-4.3-4.3"/></svg></span><span>Menganalisis Paket</span></li>
+            <li id="stepCalc"><span class="step-ic"><svg viewBox="0 0 24 24" width="12" height="12" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M18 4H7l6 8-6 8h11"/></svg></span><span>Perhitungan QoS</span></li>
+          </ul>
+          <div class="progress-text" id="progressText">Menyiapkan…</div>
+        </div>
+        <div id="status" class="status"></div>
+      </div>
+
+      <div class="card">
+        <div class="section-title"><h2>Parameter yang dihitung</h2></div>
+        <div class="mini-grid">
+          <div class="mini"><b>Throughput</b><p>(Total Byte × 8) / Durasi Pengamatan — dari sumber data pilihan: <b>MQTT — Semua Paket MQTT</b> (default) atau <b>Tanpa Filter — Semua Paket</b>. Persentase = (Throughput / Kapasitas Link) × 100% (Persamaan 2 jurnal Saskara et al., 2024, hlm. 54) — kapasitas link diisi manual di atas (tidak tersimpan permanen sejak V10).</p></div>
+          <div class="mini"><b>Packet Loss</b><p>((Dikirim − Diterima) / Dikirim) × 100% dari data pengirim–penerima.</p></div>
+          <div class="mini"><b>Delay</b><p>Delay = (Time 2 − Time 1) × 1000 — Time 2 = timestamp paket berikutnya, Time 1 = timestamp paket sebelumnya. Tabel per baris ala 1552(2).csv di Detail Perhitungan.</p></div>
+          <div class="mini"><b>Jitter</b><p>Jitter = ABS(Delay 2 − Delay 1) — nilai mutlak selisih dua Delay berurutan.</p></div>
+        </div>
+      </div>
+
+      <!-- ===== V6: RINGKASAN + GRAFIK ANALISIS TRAFIK + PORSI PROTOKOL ===== -->
+      <div id="v6hasil" hidden>
+        <div class="card">
+          <div class="section-title">
+            <h2>Ringkasan Hasil QoS</h2>
+            <span class="pill p-good" id="v6pillFmt" hidden></span>
+          </div>
+          <div class="chips" id="v6chips"></div>
+          <div class="stats">
+            <div class="stat card"><small>Total paket</small><b id="v6stPackets">—</b><small id="v6stPacketsSub"></small></div>
+            <div class="stat card"><small>Total data</small><b id="v6stBytes">—</b><small id="v6stBytesSub"></small></div>
+            <div class="stat card"><small>Durasi capture</small><b id="v6stDuration">—</b><small id="v6stDurationSub"></small></div>
+            <div class="stat card"><small>Throughput MQTT</small><b id="v6stThroughput">—</b><small id="v6stThroughputSub"></small></div>
+          </div>
+          <p class="hint">Ringkasan ini bernilai sama dengan <b>04 Dashboard Hasil</b>. Hasil analisis lainnya
+          yang sudah ada (matriks &amp; klasifikasi, detail perhitungan, data paket, unduhan PDF/CSV,
+          tabel Delay &amp; Jitter) tetap tersedia di menu <b>03–07</b> — tidak ada yang diubah.</p>
+        </div>
+
+        <div class="card">
+          <div class="section-title">
+            <h2>Grafik Analisis Trafik</h2>
+            <span class="pill p-out">Bin 2,45 detik</span>
+          </div>
+          <p class="muted intro">Dua grafik garis di bawah ini dihitung otomatis dari data asli file yang
+          diunggah setiap kali tombol <b>Analisis QoS</b> ditekan — awal hingga akhir capture, pada bin
+          waktu tetap 2,45 detik (interval terakhir memakai durasi sisa bila capture tidak habis dibagi).</p>
+          <div class="v6-charts">
+            <div class="chart-box">
+              <small>A. Throughput vs Waktu — sumbu Y: Throughput (Kbps) · sumbu X: Waktu (detik)</small>
+              <div class="chart-wrap"><canvas id="chartTpTime" height="250"></canvas></div>
+            </div>
+            <div class="chart-box">
+              <small>B. Rata-rata Jeda antar Paket vs Waktu — sumbu Y: Jeda (ms) · sumbu X: Waktu (detik)</small>
+              <div class="chart-wrap"><canvas id="chartIatTime" height="250"></canvas></div>
+            </div>
+          </div>
+          <p class="hint"><b>Catatan penting:</b> grafik B mengukur <b>rata-rata jeda kedatangan antar paket
+          berurutan (inter-arrival time)</b> dari satu sisi capture — rumus yang sama dengan Delay_i pada
+          Detail Perhitungan. Grafik ini <b>BUKAN</b> one-way network latency end-to-end; data satu titik
+          capture tidak mendukung pengukuran tersebut.</p>
+          <ul class="warn-list" id="v6grafikNotes"></ul>
+        </div>
+
+        <div class="card">
+          <div class="section-title">
+            <h2>Porsi Protokol — Dasar Rekomendasi Bandwidth</h2>
+            <span class="pill p-out">Dinamis dari file</span>
+          </div>
+          <p class="muted intro">Distribusi trafik berdasarkan protokol yang benar-benar ditemukan pada file.
+          Rumus: <b>Share (%) = (Total Byte Protokol / Total Byte Seluruh Trafik) × 100%</b> dan
+          <b>Porsi Bandwidth = Share × Kapasitas Link</b> (estimasi; kapasitas diambil dari input Analisis
+          QoS — input manual, tidak tersimpan). Klik judul kolom untuk mengurutkan. Setiap paket dihitung tepat
+          satu kali pada protokol utamanya sehingga total byte tidak terhitung ganda.</p>
+          <div class="table-wrap">
+            <table id="porsiTable">
+              <thead><tr>
+                <th class="sortable" data-sort="protokol">Protokol</th>
+                <th class="sortable num" data-sort="paket">Paket</th>
+                <th class="sortable num" data-sort="byte">Byte</th>
+                <th class="sortable num" data-sort="share">Share (%)</th>
+                <th class="num">Porsi Bandwidth</th>
+              </tr></thead>
+              <tbody id="porsiBody">
+                <tr><td colspan="5" class="muted">Belum ada analisis.</td></tr>
+              </tbody>
+            </table>
+          </div>
+          <ul class="warn-list" id="v6porsiNotes"></ul>
+        </div>
+
+        <!-- ===== BARU V7: CONTOH PERHITUNGAN MANUAL (GAYA COMMAND PROMPT) ===== -->
+        <div class="card" id="manualCard">
+          <div class="section-title">
+            <h2>Contoh Perhitungan Manual</h2>
+            <span class="pill p-out">Gaya Command Prompt</span>
+          </div>
+          <p class="muted intro">Proses perhitungan QoS secara <b>manual</b> dengan substitusi angka
+          dari data asli file yang sedang dianalisis — dipakai untuk memeriksa ulang hasil aplikasi,
+          membandingkan dengan data Wireshark, bahan validasi laporan PBL, dan memahami asal nilai
+          throughput, packet loss, delay, dan jitter. Tampilan bergaya Command Prompt; seluruh angka
+          dihitung dari hasil analisis aktif, bukan angka contoh.</p>
+          <div class="cmd-toolbar">
+            <button class="btn secondary sm" id="cmdToggle" type="button">Sembunyikan detail</button>
+            <span class="cmd-toolbar-sep" aria-hidden="true"></span>
+            <button class="btn secondary sm" id="cmdCopy1" type="button">Salin [1] Throughput</button>
+            <button class="btn secondary sm" id="cmdCopy2" type="button">Salin [2] Packet Loss</button>
+            <button class="btn secondary sm" id="cmdCopy3" type="button">Salin [3] Delay</button>
+            <button class="btn secondary sm" id="cmdCopy4" type="button">Salin [4] Jitter</button>
+            <button class="btn primary sm" id="cmdCopyAll" type="button">Salin Semua</button>
+          </div>
+          <div class="cmd-window" id="cmdWindow">
+            <div class="cmd-titlebar">
+              <span class="cmd-tb-btn" aria-hidden="true"></span>
+              <span class="cmd-tb-btn" aria-hidden="true"></span>
+              <span class="cmd-tb-btn" aria-hidden="true"></span>
+              <span class="cmd-tb-title">Command Prompt — MINT QoS Analyzer {{ qos_versi }} (Contoh Perhitungan Manual)</span>
+            </div>
+            <pre class="cmd-pre" id="cmdPre">Belum ada analisis. Unggah file di atas, lalu Contoh Perhitungan Manual akan tampil di sini.</pre>
+          </div>
+          <ul class="warn-list" id="cmdNotes"></ul>
+        </div>
+      </div>
+    </section>
+
+    <!-- ===== VIEW 03: DASHBOARD HASIL ===== -->
+    <section id="view-dashboard" class="view">
+      <div class="page-head">
+        <h2>Dashboard Hasil Analisis</h2>
+        <div class="head-actions">
+          <a id="btnLaporanPdf" class="btn primary sm dl" href="#" data-label="Laporan_Analisis_QoS.pdf"><svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><path d="M14 2v6h6"/><path d="M9 15h6"/><path d="M9 18h4"/></svg> UNDUH LAPORAN ANALISIS QoS (PDF)</a>
+          <a id="btnExcel" class="btn secondary sm dl" href="#" download data-label="Hasil_QoS.xlsx"><svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="3" width="18" height="18" rx="2"/><path d="M3 9h18M9 21V9"/></svg> Download Excel (Hasil QoS)</a>
+          <a id="btnCsvData" class="btn secondary sm dl" href="#" download data-label="Data_Mentah.csv"><svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><path d="M7 10l5 5 5-5"/><path d="M12 15V3"/></svg> Download CSV Data Mentah</a>
+        </div>
+      </div>
+
+      <div id="dashEmpty" class="card empty">
+        <p><b>Belum ada analisis.</b> Unggah file capture di menu <b>02 Analisis QoS</b>,
+        lalu hasil akan tampil di sini.</p>
+      </div>
+
+      <div id="dashContent" hidden>
+        <div class="chips" id="fileChips"></div>
+
+        <div class="stats">
+          <div class="stat card"><small>Total paket</small><b id="stPackets">—</b><small id="stPacketsSub"></small></div>
+          <div class="stat card"><small>Total data</small><b id="stBytes">—</b><small id="stBytesSub"></small></div>
+          <div class="stat card"><small>Durasi capture</small><b id="stDuration">—</b><small id="stDurationSub"></small></div>
+          <div class="stat card"><small>Throughput MQTT</small><b id="stThroughput">—</b><small id="stThroughputSub"></small></div>
+        </div>
+
+        <div class="metric-grid" id="metricCards"></div>
+
+        <div class="card" id="indBox">
+          <div class="section-title">
+            <h2>Indikator kehilangan paket dari capture</h2>
+            <span class="pill p-out">Bukan packet loss end-to-end</span>
+          </div>
+          <div class="ind-grid">
+            <div class="ind"><b id="indLost">—</b><small>Indikator lost segment</small></div>
+            <div class="ind"><b id="indRetrans">—</b><small>Retransmission (terpisah)</small></div>
+            <div class="ind"><b id="indDupack">—</b><small>Duplicate ACK (informasi)</small></div>
+          </div>
+          <p class="hint" id="indNote">Indikator dari satu titik capture, dipisahkan dari packet loss
+          pengirim–penerima.</p>
+        </div>
+
+        <div class="card">
+          <div class="section-title"><h2>Rekap Parameter vs Kategori Acuan</h2></div>
+          <div class="table-wrap">
+            <table id="rekapTable">
+              <thead><tr><th>Parameter</th><th>Hasil</th><th>Indeks</th><th>Kategori</th><th>Keterangan</th></tr></thead>
+              <tbody id="rekapBody"></tbody>
+            </table>
+          </div>
+          <p class="hint src-note" id="tpSourceNote"></p>
+        </div>
+
+        <!-- ===== BARU V14: CONTOH PERHITUNGAN THROUGHPUT MQTT (di bawah tabel hasil) ===== -->
+        <div class="card" id="contohTpCard" hidden>
+          <div class="section-title">
+            <h2 id="contohTpJudul">Contoh Perhitungan Throughput MQTT</h2>
+            <span class="pill p-out">Angka dari file aktif</span>
+          </div>
+          <p class="muted intro">Contoh perhitungan manual throughput MQTT dari file yang sedang
+          dianalisis — rumus, nilai diketahui, substitusi, proses, dan hasil akhir. Seluruh angka
+          dihitung dari file nyata (bukan angka statis) dan sama dengan nilai pada tabel hasil di
+          atas, Detail Perhitungan, Grafik, PDF, dan CSV.</p>
+          <div class="cmd-window" id="contohTpWindow">
+            <div class="cmd-titlebar">
+              <span class="cmd-tb-btn" aria-hidden="true"></span>
+              <span class="cmd-tb-btn" aria-hidden="true"></span>
+              <span class="cmd-tb-btn" aria-hidden="true"></span>
+              <span class="cmd-tb-title" id="contohTpTitleBar">Contoh Perhitungan Throughput MQTT</span>
+            </div>
+            <pre class="cmd-pre" id="contohTpPre">Belum ada analisis.</pre>
+          </div>
+        </div>
+
+        <div class="card">
+          <div class="section-title"><h2>Kesimpulan Analisis</h2></div>
+          <div class="conclusion" id="conclusionBox"></div>
+        </div>
+
+        <div class="card warnbox" id="warnBox" hidden>
+          <div class="section-title"><h2>Peringatan &amp; catatan file</h2></div>
+          <ul id="warnList" class="warn-list"></ul>
+        </div>
+      </div>
+    </section>
+
+    <!-- ===== VIEW 04: DETAIL PERHITUNGAN ===== -->
+    <section id="view-detail" class="view">
+      <div class="page-head"><h2>Detail Rumus &amp; Proses Perhitungan</h2></div>
+      <div id="detailEmpty" class="card empty">
+        <p><b>Belum ada analisis.</b> Detail rumus, substitusi angka, hasil, kategori, indeks, dan sumber
+        referensi akan tampil di sini setelah file dianalisis.</p>
+      </div>
+      <div id="detailContent"></div>
+
+      <!-- ===== BARU V15: TABEL PERHITUNGAN DELAY & JITTER (format 1552(2).csv) ===== -->
+      <div class="card" id="djCard" hidden>
+        <div class="section-title">
+          <h2>Tabel Perhitungan Delay &amp; Jitter — Per Baris</h2>
+          <span class="pill p-out">Format file referensi 1552(2).csv</span>
+        </div>
+        <p class="muted intro">Rincian perhitungan setiap baris agar proses perhitungan dapat diperiksa
+        manual — bukan hanya rata-rata. <b>Delay = (Time 2 − Time 1) × 1000</b> dengan Time 2 = timestamp
+        paket berikutnya dan Time 1 = timestamp paket sebelumnya (ms). <b>Jitter = ABS(Delay 2 − Delay 1)</b>
+        — selisih absolut dua nilai Delay berurutan (ms). Baris pertama memiliki Delay (paket #1 → #2) namun
+        Jitter-nya kosong; baris terakhir tidak memiliki paket berikutnya sehingga Delay-nya kosong. Sel
+        kosong berarti nilai tidak tersedia — tidak pernah diisi angka buatan. Rumus yang sama ikut tersimpan
+        sebagai <b>formula Excel aktif</b> di dalam <b>Download Excel (Hasil QoS)</b> — sheet Delay dan Jitter
+        terpisah, klik sel untuk melihat formula di formula bar.</p>
+        <div class="table-wrap tall">
+          <table id="djTable">
+            <thead><tr>
+              <th>No</th><th>Time</th><th class="dj-sep"></th><th class="dj-sep"></th>
+              <th>time 2</th><th>time 1</th><th>delay</th><th class="dj-sep"></th>
+              <th>delay 1</th><th>delay 2</th><th>jitter</th>
+            </tr></thead>
+            <tbody id="djBody">
+              <tr><td colspan="11" class="muted">Belum ada analisis.</td></tr>
+            </tbody>
+          </table>
+        </div>
+        <div class="pager">
+          <button class="btn secondary sm" id="djPrev">← Sebelumnya</button>
+          <span id="djPageInfo" class="muted">—</span>
+          <button class="btn secondary sm" id="djNext">Berikutnya →</button>
+        </div>
+        <div class="dj-summary" id="djSummary">
+          <div class="section-title"><h3>Ringkasan — dihitung dari tabel di atas</h3></div>
+          <div class="table-wrap">
+            <table id="djSumTable">
+              <thead><tr><th>Parameter</th><th>Jumlah Sampel Valid</th><th>Total (ms)</th><th>Rata-rata (ms)</th><th>Kategori TIPHON</th></tr></thead>
+              <tbody id="djSumBody">
+                <tr><td colspan="5" class="muted">Belum ada analisis.</td></tr>
+              </tbody>
+            </table>
+          </div>
+          <p class="hint">Rumus ringkasan: <b>Total Delay = Σ seluruh Delay valid</b> ·
+          <b>Average Delay = Total Delay / Jumlah sampel Delay valid</b> ·
+          <b>Total Jitter = Σ seluruh Jitter valid</b> ·
+          <b>Average Jitter = Total Jitter / Jumlah sampel Jitter valid</b>.
+          Sel kosong tidak pernah ikut dijumlahkan. Nilai rata-rata di sini SAMA dengan
+          Dashboard Hasil, Detail Perhitungan, PDF, dan CSV (satu sumber perhitungan).</p>
+        </div>
+      </div>
+    </section>
+
+    <!-- ===== VIEW 05: DATA PAKET ===== -->
+    <section id="view-data" class="view">
+      <div class="page-head">
+        <h2>Data Paket</h2>
+        <div class="head-actions">
+          <input id="searchBox" class="search" type="search" placeholder="Saring di halaman ini…">
+          <a id="btnCsvData2" class="btn secondary sm dl" href="#" download><svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><path d="M7 10l5 5 5-5"/><path d="M12 15V3"/></svg> Unduh CSV lengkap</a>
+        </div>
+      </div>
+      <div id="dataEmpty" class="card empty">
+        <p><b>Belum ada analisis.</b> Tabel data paket akan tampil setelah file dianalisis.
+        Data lengkap tersedia melalui tombol unduh CSV Data Mentah.</p>
+      </div>
+      <div id="dataContent" hidden>
+        <div class="card">
+          <div class="table-wrap tall">
+            <table id="dataTable">
+              <thead><tr><th>No.</th><th>Time (s)</th><th>Source</th><th>Destination</th><th>Protocol</th><th>Length (B)</th><th>MQTT (filter)</th><th>Delay (ms)</th><th>Jitter (ms)</th><th>Info</th></tr></thead>
+              <tbody id="dataBody"></tbody>
+            </table>
+          </div>
+          <div class="pager">
+            <button class="btn secondary sm" id="prevPage">← Sebelumnya</button>
+            <span id="pageInfo" class="muted">—</span>
+            <button class="btn secondary sm" id="nextPage">Berikutnya →</button>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- ===== VIEW 06: MATRIKS & KLASIFIKASI ===== -->
+    <section id="view-matriks" class="view">
+      <div class="page-head"><h2>Matriks &amp; Klasifikasi QoS</h2></div>
+
+      <div class="card">
+        <div class="section-title">
+          <h2>Tabel 1 — Kategori Throughput (jurnal Saskara et al., 2024, hlm. 53)</h2>
+          <button class="btn secondary sm" data-open-ref="saskara">Baca jurnal <svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20"/><path d="M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2z"/></svg></button>
+        </div>
+        <p class="muted intro">Acuan klasifikasi throughput. Persamaan:
+        <b>Persentase Throughput = (Throughput / Alokasi Bandwidth User) × 100%</b> (Persamaan 2).
+        Tabel 1 hanya memuat <b>nilai acuan</b>; rentang antar nilai tidak dijelaskan secara eksplisit
+        pada tabel referensi.</p>
+        <div class="table-wrap">
+          <table class="matrix">
+            <thead><tr><th>Kategori</th><th>Throughput (%)</th><th>Indeks</th></tr></thead>
+            <tbody id="tabel1Body"></tbody>
+          </table>
+        </div>
+        <p class="note-line" id="tabel1Note"></p>
+      </div>
+
+      <div class="card">
+        <div class="section-title">
+          <h2>Matriks TIPHON — acuan Packet Loss, Delay &amp; Jitter (sesuai laporan)</h2>
+        </div>
+        <p class="muted intro">Matriks acuan laporan dipertahankan persis, tidak diubah. Nilai di luar rentang
+        ditandai <i>"Di luar rentang matriks laporan"</i>. Kolom throughput pada matriks laporan tidak dipakai
+        untuk klasifikasi karena throughput mengacu pada Tabel 1 jurnal.
+        <b>Verifikasi sumber (V17):</b> nilai delay senada persis dengan <b>Tabel 2 jurnal Saskara et al.
+        (2024), hlm. 54</b> (juga identik dengan tabel standar TIPHON pada jurnal Ridwan et al., 2024);
+        nilai acuan jitter senada dengan <b>Tabel 3 jurnal Saskara, hlm. 54</b> untuk rentang 0 / 0–75 / 75–125 ms
+        — rentang terburuk pada jurnal ditulis 125–225 ms sementara matriks laporan memakai &gt;125 ms;
+        nilai acuan packet loss (0%, 3%, 15%, &gt;25%) senada dengan <b>Tabel 4 jurnal Saskara, hlm. 55</b>,
+        dengan pembagian rentang &gt;3–15% mengikuti matriks laporan. Nilai matriks dipertahankan apa adanya,
+        tidak ada ambang baru.</p>
+        <div class="table-wrap">
+          <table class="matrix">
+            <thead><tr><th>Kategori</th><th>Indeks</th><th>Packet Loss (%)</th><th>Delay (ms)</th><th>Jitter (ms)</th></tr></thead>
+            <tbody id="matrixBody"></tbody>
+          </table>
+        </div>
+      </div>
+
+      <div class="card" id="hasilOverlay" hidden>
+        <div class="section-title"><h2>Hasil analisis berjalan — dicocokkan dengan acuan</h2></div>
+        <div class="table-wrap">
+          <table id="overlayTable">
+            <thead><tr><th>Parameter</th><th>Hasil</th><th>Indeks</th><th>Kategori</th><th>Alasan masuk kategori</th></tr></thead>
+            <tbody id="overlayBody"></tbody>
+          </table>
+        </div>
+      </div>
+
+      <div class="card">
+        <div class="section-title"><h2>Aturan batas yang diterapkan aplikasi</h2></div>
+        <ol class="rules">
+          <li><b>Throughput</b> mengikuti Tabel 1 jurnal (100% · 75% · 50% · &lt;25%, hlm. 53). Aturan V5:
+            p&lt;25% → Jelek (kondisi eksplisit tabel); 25–50% → <span class="pill p-wait">Belum memiliki dasar
+            klasifikasi yang jelas</span> (rentang tidak dijelaskan jurnal &amp; tanpa contoh penerapan —
+            kategori tidak dikarang); 50–75% → Bagus; &gt;75% → Sangat bagus (dasar rentang: penerapan tabel
+            oleh penulis jurnal — Tabel 5 &amp; 9: 73,93% → indeks 3; 84,30% → indeks 4).</li>
+          <li><b>Persentase throughput</b> = (Throughput / Alokasi Bandwidth User) × 100% (Persamaan 2, hlm. 54).
+            Kapasitas link diisi langsung pada input manual halaman <b>Analisis QoS</b> (Kbps/Mbps/Gbps) —
+            sejak V10 tidak ada lagi penyimpanan bandwidth permanen (menu Konfigurasi Jaringan dihapus).
+            Bila tidak diisi, tampil pemberitahuan dan persentase/kategori ditunda (tidak ditebak).</li>
+          <li><b>Nilai bandwidth yang benar-benar dipakai tersimpan pada setiap hasil analisis</b> (sebagai
+            keterangan transparansi sumber), sehingga hasil analisis lama tidak berubah.</li>
+          <li><b>Packet loss:</b> tepat 0% → Sangat Bagus; &gt;0–3% → Bagus; &gt;3–15% → Sedang; &gt;25% → Buruk.
+            Celah &gt;15–25% tidak terdefinisi pada tabel laporan →
+            <span class="pill p-out">Di luar rentang matriks laporan</span> + catatan.</li>
+          <li><b>Indikator capture ≠ packet loss end-to-end.</b> Lost segment dan retransmission dari satu titik
+            capture ditampilkan terpisah.</li>
+          <li><b>Delay &amp; jitter</b> dihitung dari satu sisi capture (inter-arrival time), bukan one-way latency.</li>
+        </ol>
+      </div>
+    </section>
+
+    <!-- ===== VIEW 07: REFERENSI ===== -->
+    <section id="view-referensi" class="view">
+      <div class="page-head"><h2>Referensi &amp; Dasar Perhitungan QoS</h2></div>
+      <div class="card">
+        <p class="muted intro">Dua jurnal menjadi dasar perhitungan dan klasifikasi QoS pada aplikasi ini.
+        Semua dokumen tersimpan <b>lokal</b> di folder aplikasi sehingga bisa dibaca tanpa internet.</p>
+      </div>
+
+      <div class="ref-grid">
+        <article class="card ref-card" id="refsaskara">
+          <div class="ref-top"><span class="ref-badge">Referensi 1 · Acuan throughput</span><span class="ref-local">PDF lokal</span></div>
+          <h3>Evaluasi Kualitas Jaringan Undiksha Harmoni dengan Menggunakan Metode Quality of Service</h3>
+          <p class="ref-auth">Gede Arna Jude Saskara, I Made Edy Listartha, I Putu Surya Dharma Putra, Kadek Angga Arijaya Kusuma</p>
+          <p class="ref-meta">Jurnal Teknologi dan Informasi (JATI), Volume 14 Nomor 1, Maret 2024, hlm. 50–61.
+          DOI: 10.34010/jati.v14i1.11993</p>
+          <p class="hint">Dasar <b>Persamaan 2</b> (persentase throughput) dan <b>Tabel 1</b> (kategori throughput)
+          pada aplikasi.</p>
+          <div class="ref-actions">
+            <button class="btn primary sm" data-open-ref="saskara"><svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20"/><path d="M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2z"/></svg> Baca PDF</button>
+            <a class="btn secondary sm dl" href="{{ qos_base }}/referensi/unduh/saskara" download><svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><path d="M7 10l5 5 5-5"/><path d="M12 15V3"/></svg> Unduh PDF</a>
+            <a class="btn secondary sm" href="{{ qos_base }}/referensi/pdf/saskara" target="_blank" rel="noopener"><svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"/><path d="M15 3h6v6"/><path d="M10 14 21 3"/></svg> Tab baru</a>
+          </div>
+        </article>
+
+        <!-- V17: card referensi Akbar (KITEKTRO 2023) DIHAPUS dari halaman Referensi &
+             Dasar QoS -- halaman kini menampilkan DUA jurnal (Saskara, Ridwan) sesuai
+             permintaan. Matriks TIPHON & seluruh perhitungan QoS tidak diubah. -->
+
+        <article class="card ref-card" id="refridwan">
+          <div class="ref-top"><span class="ref-badge">Referensi 2 · Studi kasus QoS wireless</span><span class="ref-local">PDF lokal</span></div>
+          <h3>Analisis Quality of Service (QoS) Jaringan Wireless dengan Penerapan PCQ (Studi Kasus: Kantor Kecamatan Kemang)</h3>
+          <p class="ref-auth">Muhammad Hafizh Ridwan, Arip Solehudin, Chaerur Rozikin</p>
+          <p class="ref-meta">JATI (Jurnal Mahasiswa Teknik Informatika), Volume 8 Nomor 3, Juni 2024,
+          hlm. 3293–3309. DOI: 10.36040/jati.v8i3.9663</p>
+          <p class="hint">Referensi pendukung penerapan pengukuran QoS jaringan wireless berbasis studi kasus.</p>
+          <div class="ref-actions">
+            <button class="btn primary sm" data-open-ref="ridwan"><svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20"/><path d="M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2z"/></svg> Baca PDF</button>
+            <a class="btn secondary sm dl" href="{{ qos_base }}/referensi/unduh/ridwan" download><svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><path d="M7 10l5 5 5-5"/><path d="M12 15V3"/></svg> Unduh PDF</a>
+            <a class="btn secondary sm" href="https://ejournal.itn.ac.id/jati/article/view/9663" target="_blank" rel="noopener"><svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"/><path d="M15 3h6v6"/><path d="M10 14 21 3"/></svg> Halaman publikasi</a>
+          </div>
+        </article>
+      </div>
+
+      <!-- PDF Viewer lokal -->
+      <div class="card pdf-card" id="pdfViewerWrap" hidden>
+        <div class="section-title">
+          <h2 id="pdfTitle">PDF Viewer</h2>
+          <div class="head-actions">
+            <a class="btn secondary sm" id="pdfTab" href="{{ qos_base }}/referensi/pdf/saskara" target="_blank" rel="noopener">Buka di tab baru <svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"/><path d="M15 3h6v6"/><path d="M10 14 21 3"/></svg></a>
+            <a class="btn secondary sm dl" id="pdfUnduh" href="{{ qos_base }}/referensi/unduh/saskara" download><svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><path d="M7 10l5 5 5-5"/><path d="M12 15V3"/></svg> Unduh PDF</a>
+            <button class="btn secondary sm" id="pdfClose"><svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M18 6 6 18"/><path d="m6 6 12 12"/></svg> Tutup</button>
+          </div>
+        </div>
+        <div class="pdf-frame-wrap">
+          <iframe id="pdfFrame" title="PDF Viewer — Referensi" src=""></iframe>
+        </div>
+        <p class="hint">Gunakan tombol zoom penampil PDF di pojok kanan atas untuk memperbesar dan memperkecil,
+        serta gulir untuk navigasi halaman. Di HP, gunakan tombol <b>Buka di tab baru</b> bila penampil tidak muncul.</p>
+      </div>
+    </section>
+
+    <!-- ===== VIEW 08: TENTANG ===== -->
+    <section id="view-tentang" class="view">
+      <div class="page-head"><h2>Tentang</h2></div>
+
+      <div class="card">
+        <div class="section-title"><h2>Cara pakai aplikasi</h2></div>
+        <ol class="steps">
+          <li>Isi Kapasitas Link / Bandwidth (opsional) langsung di <b>02 Analisis QoS</b> — nilai hanya dipakai untuk analisis itu dan tidak disimpan permanen (fitur penyimpanan bandwidth dihapus sejak V10).</li>
+          <li>Unggah capture (.pcap / .pcapng / .csv) di <b>02 Analisis QoS</b>; format dikenali dari isi file. Pilih sumber data throughput: <b>MQTT — Semua Paket MQTT</b> (default) atau <b>Tanpa Filter — Semua Paket</b>.</li>
+          <li>Hasil tampil di <b>04 Dashboard Hasil</b>; rincian rumus + Tabel Perhitungan Delay &amp; Jitter per baris di <b>05 Detail Perhitungan</b>; unduh Laporan PDF resmi dari Dashboard Hasil.</li>
+          <li>Unduh <b>Excel Hasil QoS</b> (7 sheet — Summary, Throughput, Packet Loss, Delay, Jitter, Matriks TIPHON, Raw Data — dengan formula Excel aktif di sheet Delay &amp; Jitter dan Total/Rata-rata SUM/AVERAGE) dan <b>CSV Data Mentah</b> dari halaman hasil.</li>
+          <li>Acuan kategori ada di <b>06 Matriks &amp; Klasifikasi</b>, sumber ilmiahnya di <b>07 Referensi</b>.</li>
+        </ol>
+      </div>
+
+      <div class="card">
+        <div class="section-title"><h2>Metodologi — yang boleh dan tidak boleh diklaim</h2></div>
+        <ul class="notes-list">
+          <li><b>Throughput</b> = total byte FRAME × 8 ÷ durasi pengamatan, dari sumber data pilihan:
+            <b>MQTT — Semua Paket MQTT (Default)</b> atau <b>Tanpa Filter Paket Data — Semua Paket</b>. Ukuran byte
+            konsisten statistik Wireshark; durasi = selisih timestamp paket pertama dan terakhir pada sumber
+            tersebut; pilihan HANYA memengaruhi Throughput (Packet Loss, Delay, Jitter tetap atas seluruh
+            paket) dan dipakai konsisten di semua output. Kategori mengikuti <b>Tabel 1 jurnal</b>
+            (hlm. 53) dengan persentase dari Persamaan 2 (hlm. 54). Kapasitas link diisi langsung di halaman
+            Analisis QoS (input manual Kbps/Mbps/Gbps, tidak disimpan permanen sejak
+            V10). Bila belum diisi, aplikasi menampilkan pemberitahuan agar kapasitas link diisi,
+            bukan menebak kategori.</li>
+          <li><b>Packet loss</b> ada dua hal berbeda: (1) packet loss pengirim–penerima dari input jumlah paket
+            dikirim/diterima, dan (2) indikator kehilangan paket dari capture satu titik (lost segment /
+            retransmission) yang bersifat estimasi dan ditampilkan terpisah. Aplikasi tidak menyatakan packet
+            loss end-to-end 0% bila datanya hanya dari satu titik capture.</li>
+          <li><b>Delay</b> di aplikasi ini adalah inter-arrival time dari satu file capture, dihitung persis
+            seperti file referensi 1552(2).csv: <b>Delay = (Time 2 − Time 1) × 1000</b> — Time 2 = timestamp
+            paket berikutnya, Time 1 = timestamp paket sebelumnya. Baris pertama memiliki delay (paket #1 →
+            #2); baris terakhir tidak memiliki paket berikutnya sehingga kosong. Ini tidak otomatis
+            sama dengan one-way latency pengirim → penerima.</li>
+          <li><b>Jitter</b> = <b>ABS(Delay 2 − Delay 1)</b> — nilai mutlak selisih dua Delay berurutan. Baris
+            pertama tidak memiliki Delay sebelumnya sehingga jitter-nya kosong. Tabel perhitungan per baris
+            (No, Time, time 2, time 1, delay, delay 1, delay 2, jitter) tampil di Detail Perhitungan dan ikut
+            ke dalam Download Excel (Hasil QoS) sebagai formula Excel aktif pada sheet Delay &amp; Jitter —
+            Total dan Rata-rata memakai SUM/AVERAGE yang merujuk ke sel tabelnya, sehingga hasil dapat
+            diperiksa langsung di Excel — sel kosong tidak pernah ikut dijumlahkan.</li>
+          <li><b>MQTT:</b> jumlah paket TCP tidak disamakan dengan jumlah pesan MQTT. PUBACK menandakan pesan
+            diterima broker, bukan bukti subscriber menerima pesan; keduanya dilaporkan terpisah. Indikator
+            TCP seperti lost segment tidak dianggap bukti jumlah pesan MQTT yang hilang.</li>
+          <li>Bila data tidak cukup untuk suatu parameter, aplikasi menampilkan status jujur beserta penjelasan
+            data yang diperlukan, bukan angka karangan.</li>
+        </ul>
+      </div>
+
+      <div class="card">
+        <div class="section-title"><h2>Format file yang didukung</h2></div>
+        <div class="mini-grid">
+          <div class="mini"><b>.pcap</b><p>PCAP klasik — 4 varian magic. Link layer: Ethernet, Raw IP, Linux SLL/SLL2, BSD loopback; VLAN didukung.</p></div>
+          <div class="mini"><b>.pcapng</b><p>Format modern Wireshark — SHB/IDB/EPB/SPB, termasuk opsi if_tsresol.</p></div>
+          <div class="mini"><b>.csv</b><p>Ekspor Wireshark — variasi nama kolom, delimiter koma/titik koma/tab, koma desimal. V15 juga menerima CSV perhitungan manual berkolom No + Time (mis. format referensi 1552(2).csv) untuk memeriksa Delay/Jitter — tanpa kolom Length, throughput tidak dihitung (tidak ada angka palsu).</p></div>
+        </div>
+      </div>
+
+      <!-- ===== TENTANG ===== -->
+      <div class="card about-card">
+        <div class="about-head">
+          <div class="about-logo" aria-hidden="true">
+            <svg viewBox="0 0 24 24" width="26" height="26" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 12h4l2 5 4-12 2 7h6"/></svg>
+          </div>
+          <div>
+            <h2>Tentang MINT QoS Analyzer</h2>
+            <span class="about-sub">MINT QoS Analyzer · {{ qos_label_versi }}</span>
+          </div>
+        </div>
+        <div class="about-body">
+          <p>MINT QoS Analyzer merupakan aplikasi berbasis web yang dikembangkan oleh <b>Steven Chandra Wijaya</b>
+          untuk membantu proses analisis dan perhitungan Quality of Service (QoS) secara otomatis berdasarkan
+          parameter standar TIPHON.</p>
+          <p>Aplikasi ini dirancang untuk mempermudah pengguna dalam menganalisis kualitas jaringan melalui data
+          hasil capture Wireshark, sehingga proses perhitungan Throughput, Packet Loss, Delay, dan Jitter dapat
+          dilakukan dengan lebih praktis, terstruktur, dan transparan.</p>
+          <p>Setiap hasil analisis dilengkapi dengan rumus, tahapan perhitungan, kategori penilaian, serta
+          referensi ilmiah yang digunakan sebagai dasar pengukuran.</p>
+        </div>
+        <div class="about-meta">
+          <span class="about-item"><svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2"/><circle cx="12" cy="7" r="4"/></svg> Developed by <b>Steven Chandra Wijaya</b></span>
+          <span class="about-item"><svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 3v18h18"/><path d="M8 17V9"/><path d="M13 17V5"/><path d="M18 17v-7"/></svg> MINT QoS Analyzer</span>
+          <span class="about-item"><svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20.59 13.41l-7.17 7.17a2 2 0 0 1-2.83 0L2 12V2h10l8.59 8.59a2 2 0 0 1 0 2.82z"/><circle cx="7" cy="7" r="1"/></svg> {{ qos_label_versi }}</span>
+        </div>
+      </div>
+    </section>
+
+    <footer class="foot">{{ qos_nama_versi }} · Developed by Steven Chandra Wijaya · Analisis lokal, data tidak keluar dari komputer</footer>
+  </main>
+</div>
+
+<!-- Toast notifications -->
+<div class="toasts" id="toasts" aria-live="polite"></div>
+<script src="{{ url_for('qos.static', filename='app.js') }}"></script>
+</body>
+</html>

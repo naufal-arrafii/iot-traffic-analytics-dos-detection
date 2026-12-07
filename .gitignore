@@ -1,0 +1,12 @@
+.env
+.env.*
+!.env.example
+dashboard/.secret_key
+dashboard/users.json
+__pycache__/
+*.pyc
+*.zip
+*.log
+venv/
+.venv/
+run/

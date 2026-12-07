@@ -1,5 +1,5 @@
 {% extends "base.html" %}
-{% block title %}Grafik PPS — MINT Dashboard{% endblock %}
+{% block title %}Grafik Traffic — MINT Dashboard{% endblock %}
 {% block content %}
 
 <div id="banner" class="banner MENUNGGU">
@@ -12,24 +12,24 @@
   <div class="st"><span class="l">Total B/s</span><b id="sbps" class="cy">–</b></div>
   <div class="st"><span class="l">Node online</span><b id="son">–</b></div>
   <div class="st"><span class="l">Sumber metrik</span><b id="ssrc" style="font-size:11.5px">–</b></div>
-  <div class="st live"><span class="dotg"></span> refresh 1 dtk</div>
+  <div class="st live"><span class="dotg"></span> Pembaruan 1 dtk</div>
 </div>
 
-<h2 class="sec">Grafik Realtime
+<h2 class="sec">Grafik Traffic
   <a class="helpchip" href="/bantuan#metrik">Pelajari metrik →</a>
   <a class="helpchip" href="/serang">Uji serangan →</a>
 </h2>
 
 <div class="cgrid">
   <div class="panel cpanel">
-    <div class="chead"><b>Packet Rate per Perangkat (PPS)</b>
+    <div class="chead"><b>Packet Rate per Perangkat (PPS, 15 dtk)</b>
       <span class="cmax" id="maxpps"></span></div>
     <canvas id="cPps" class="cbox"></canvas>
     <div class="legend" id="lPps"><span class="li">menunggu data…</span></div>
   </div>
 
   <div class="panel cpanel">
-    <div class="chead"><b>Byte Rate per Perangkat (B/s)</b>
+    <div class="chead"><b>Byte Rate per Perangkat (B/s, 15 dtk)</b>
       <span class="cmax" id="maxbps"></span></div>
     <canvas id="cBps" class="cbox"></canvas>
     <div class="legend" id="lBps"><span class="li">menunggu data…</span></div>
@@ -39,24 +39,34 @@
     <div class="chead"><b>Distribusi Trafik per Node (B/s)</b>
       <span class="cmax" id="dtot"></span></div>
     <canvas id="cDis" class="cbox sm"></canvas>
-    <div class="legend" id="lDis"><span class="li">menunggu data…</span></div>
+    <div class="legend legend-center" id="lDis"><span class="li">menunggu data…</span></div>
   </div>
 
   <div class="panel cpanel">
-    <div class="chead"><b>Rata-rata Ukuran Paket per Node (B/pesan)</b>
+    <div class="chead"><b>Payload ESP32-CAM (maks. 15 dtk)</b>
       <span class="cmax" id="maxavg"></span></div>
     <canvas id="cAvg" class="cbox"></canvas>
     <div class="legend" id="lAvg"><span class="li">menunggu data…</span></div>
   </div>
 </div>
 
-<h2 class="sec">Tabel Node Realtime
+<h2 class="sec">Distribusi Protokol
+  <a class="helpchip" href="/bantuan#metrik">Info metrik →</a>
+</h2>
+<div class="panel cpanel">
+  <div class="chead"><b>Distribusi Protokol (15 Menit Terakhir)</b>
+    <span class="cmax" id="ptot"></span></div>
+  <canvas id="cProto" class="cbox sm"></canvas>
+  <div class="legend legend-center" id="lProto"><span class="li">menunggu data…</span></div>
+</div>
+
+<h2 class="sec">Data per Node
   <a class="helpchip" href="/nodes">Detail tiap node →</a>
 </h2>
 <div class="panel tscroll">
   <table>
     <thead><tr><th>Node</th><th>Sensor</th><th>IP</th><th>Topik</th>
-      <th>PPS</th><th>B/s</th><th>B/pesan</th><th>Total pesan</th><th>Status</th></tr></thead>
+      <th>PPS</th><th>B/s</th><th>B/pesan</th><th>Total paket</th><th>Status</th></tr></thead>
     <tbody id="trows"><tr><td colspan="9" class="empty">memuat…</td></tr></tbody>
   </table>
 </div>
@@ -88,6 +98,7 @@
   .legend{display:flex;gap:6px 14px;flex-wrap:wrap;font-size:12px;color:var(--muted);
           margin-top:8px}
   .legend .li{display:flex;align-items:center;gap:6px}
+  .legend-center{justify-content:center;align-items:center;text-align:center}
   .legend .sw{width:10px;height:10px;border-radius:3px;display:inline-block;flex:none}
   .legend .v{font-family:Consolas,monospace;color:var(--text);font-weight:600}
   .legend .v.hot{color:var(--red)}
@@ -111,13 +122,14 @@ function nodeColor(ip){
 }
 const MAXPTS = 60;              // 60 titik x 1 dtk = riwayat 1 menit
 let hist = [];                  // [{t, rows:[{ip,name,pps,bps,avg}]}]
-let THR = 0;                    // threshold pps (min antar node) utk garis putus
-let THRB = 0, THRA = 0;         // v9.2.5: threshold bps & ukuran paket (garis putus)
+let THR = [], THRB = [], THRA = []; // threshold per-node per metrik, bukan minimum gabungan
 const TICK_MS = 1000;           // interval poll /api/state
 const GROW_MS = 650;            // durasi titik baru "tumbuh"
 let lastTick = 0;               // penanda animasi (ditandai tiap data masuk)
 let disTarget = [];             // doughnut: target slice tiap tick
 let disCenter = ['', ''];       // doughnut: teks tengah
+let protoTarget = [];           // doughnut distribusi protokol
+let protoCenter = ['', ''];
 const fmtAxis = n => n >= 1048576 ? (n/1048576).toFixed(1)+'M'
                    : n >= 1024 ? (n/1024).toFixed(1)+'K' : String(Math.round(n));
 const hhmmss = t => new Date(t*1000).toLocaleTimeString('id-ID',{hour12:false});
@@ -134,7 +146,7 @@ function drawLine(id, key, unit, threshold){
   const {ctx, w, h} = c;
   if(hist.length < 2){
     ctx.fillStyle = cssVar('--chart-text'); ctx.font = '12px Segoe UI';
-    ctx.fillText('menunggu data metrik…', 12, 26);
+    ctx.fillText('Menunggu data…', 12, 26);
     return;
   }
   const padL=44, padR=52, padT=16, padB=22;
@@ -143,8 +155,8 @@ function drawLine(id, key, unit, threshold){
   const p    = lastTick ? Math.min((nowMs - lastTick)/TICK_MS, 1) : 1;
   const grow = lastTick ? MINTS.easeOut(Math.min((nowMs - lastTick)/GROW_MS, 1)) : 1;
   let maxv = 1;
-  hist.forEach(pt => pt.rows.forEach(r => { if(r[key] > maxv) maxv = r[key]; }));
-  if(threshold && threshold > maxv) maxv = threshold;
+  hist.forEach(pt => pt.rows.filter(r => key !== 'avg' || r.isCam).forEach(r => { if(r[key] > maxv) maxv = r[key]; }));
+  (Array.isArray(threshold) ? threshold : []).forEach(t => { if(t.value > maxv) maxv = t.value; });
   maxv = Math.max(Math.ceil(maxv*1.15), 4);
   const I = TICK_MS/1000;
   const t0 = hist[0].t, t1 = hist[hist.length-1].t;
@@ -160,7 +172,10 @@ function drawLine(id, key, unit, threshold){
     ctx.strokeStyle = cssVar('--chart-grid');
     ctx.beginPath(); ctx.moveTo(padL,y); ctx.lineTo(w-padR,y); ctx.stroke();
     ctx.fillStyle = cssVar('--chart-text');
-    ctx.fillText(fmtAxis(v), 6, y+3);
+    // Tampilkan pecahan pada sumbu Y agar angka sesuai posisi threshold.
+    const tickText = (v >= 1024 ? fmtAxis(v)
+      : Number(v.toFixed(2)).toLocaleString('id-ID', {maximumFractionDigits:2}));
+    ctx.fillText(tickText, 6, y+3);
   }
   // label sumbu X (4 titik waktu, ikut mengalir)
   ctx.fillStyle = cssVar('--chart-text');
@@ -169,23 +184,35 @@ function drawLine(id, key, unit, threshold){
     const s = hhmmss(t);
     ctx.fillText(s, Math.min(Math.max(x-26, padL-20), w-padR-52), h-6);
   }
-  // garis threshold putus-putus (hanya panel PPS)
-  if(threshold && threshold > 0 && threshold < maxv){
-    const y = Y(threshold);
-    ctx.strokeStyle = MINTS.hexA(cssVar('--red'), 0.75); ctx.setLineDash([6,5]); ctx.lineWidth = 1.2;
+  // Garis threshold masing-masing node mengikuti nilai dari /api/state.
+  (Array.isArray(threshold) ? threshold : []).forEach(t => {
+    const y = Y(t.value);
+    ctx.strokeStyle = nodeColor(t.ip); ctx.globalAlpha = 0.85;
+    ctx.setLineDash([6,5]); ctx.lineWidth = 1.2;
     ctx.beginPath(); ctx.moveTo(padL,y); ctx.lineTo(w-padR,y); ctx.stroke();
-    ctx.setLineDash([]);
-    ctx.fillStyle = cssVar('--red'); ctx.font = '10px Segoe UI';
-    ctx.fillText('thr ' + fmtAxis(threshold), w-padR+4, y+3);
-  }
+    ctx.setLineDash([]); ctx.globalAlpha = 1;
+    // Angka ambang ada di legenda agar tidak bertumpuk.
+  });
   // kurva per node: EMA + spline monoton + glow + area gradient + titik denyut
   const series = {};
-  hist.forEach(pt => pt.rows.forEach(r => { (series[r.ip] = series[r.ip]||[]).push([pt.t, r[key]]); }));
+  hist.forEach(pt => pt.rows.filter(r => key !== 'avg' || r.isCam).forEach(r => {
+    (series[r.ip] = series[r.ip]||[]).push([pt.t, r[key]]);
+  }));
   let maxSeen = 0;
-  Object.entries(series).forEach(([ip, arr]) => {
-    if(arr.length < 2) return;
+  Object.entries(series).flatMap(([ip, points]) => {
+    const segments = []; let segment = [];
+    points.forEach(pt => {
+      if(pt[1] == null || (segment.length && pt[0] !== segment[segment.length-1][0] + 1)){
+        if(segment.length) segments.push([ip, segment]); segment = [];
+      }
+      if(pt[1] != null) segment.push(pt);
+    });
+    if(segment.length) segments.push([ip, segment]);
+    return segments;
+  }).forEach(([ip, arr]) => {
+    if(arr.length === 1){ MINTS.dot(ctx, X(arr[0][0]), Y(arr[0][1]), nodeColor(ip), nowMs/1000, 3); return; }
     const col = nodeColor(ip);
-    let ysData = MINTS.ema(arr.map(pp => pp[1]), 0.55);  // satuan data (utk label)
+    let ysData = arr.map(pp => pp[1]); // nilai aktual
     let ys = ysData.map(Y);                              // versi piksel utk kanvas
     let xs = arr.map(pp => X(pp[0]));
     if(grow < 1){
@@ -201,7 +228,7 @@ function drawLine(id, key, unit, threshold){
     const evData = ysData[ysData.length-1];
     if(evData > maxSeen) maxSeen = evData;
     MINTS.dot(ctx, ex, ey, col, nowMs/1000, 3);
-    // nilai terkini di ujung garis (ikut animasi)
+    // nilai terakhir
     ctx.font = 'bold 10px Consolas, monospace';
     ctx.fillStyle = col;
     ctx.fillText(fmtAxis(evData), ex+6, ey+3);
@@ -215,7 +242,7 @@ function drawDoughnut(id, entries, centerTop, centerBot){
   const c = ctxOf(id);
   if(!c) return;
   const {ctx, w, h} = c;
-  const cx = w*0.32, cy = h/2, R = Math.min(h,w*0.6)/2 - 12;
+  const cx = w/2, cy = h/2, R = Math.min(h, w)/2 - 12;
   // haluskan perpindahan nilai (lerp eksponensial per frame)
   entries.forEach(e => {
     const d = dispDis[e.ip] || (dispDis[e.ip] = {v: 0});
@@ -230,7 +257,7 @@ function drawDoughnut(id, entries, centerTop, centerBot){
     ctx.beginPath(); ctx.arc(cx, cy, R-9, 0, 7); ctx.stroke();
     ctx.lineCap = 'butt';
     ctx.fillStyle = cssVar('--chart-text'); ctx.font = '12px Segoe UI';
-    ctx.fillText('menunggu trafik…', cx-52, cy+4);
+    ctx.fillText('Menunggu traffic…', cx-52, cy+4);
     return;
   }
   // cincin berujung bulat dgn celah kecil (gaya fitness-ring)
@@ -255,11 +282,12 @@ function drawDoughnut(id, entries, centerTop, centerBot){
 }
 
 /* ---------- legenda dgn nilai live ---------- */
-function legendHTML(rows, key, fmtV, hotWhen){
+function legendHTML(rows, key, fmtV, hotWhen, thresholdField){
   return rows.map(r => {
-    const v = r[key] || 0;
+    const v = r[key];
     return `<span class="li"><span class="sw" style="background:${nodeColor(r.ip)}"></span>` +
-      `${esc(r.name)} <span class="v ${hotWhen&&hotWhen(r)?'hot':''}">${fmtV(v)}</span></span>`;
+      `${esc(r.name)} <span class="v ${hotWhen&&hotWhen(r)?'hot':''}">${r.measured && r.ready && v != null ? fmtV(v) : '–'}</span>` +
+      (thresholdField && r[thresholdField] ? ` <span>(batas 15 dtk ${fmtV(r[thresholdField])})</span>` : '') + '</span>';
   }).join('') || '<span class="li">menunggu data…</span>';
 }
 
@@ -271,74 +299,87 @@ async function tick(){
 
     // banner + strip statistik
     const b = $('banner'), atk = s.attack || {};
-    if(atk.running){
-      b.className = 'banner SERANGAN';
-      $('sysmsg').textContent = `UJI SERANGAN ${atk.kode} BERJALAN (${atk.elapsed||0} dtk)`;
-      $('scen').textContent = 'pantau lonjakan PPS/BPS pada grafik di bawah';
-    } else {
-      b.className = 'banner ' + (s.system==='SERANGAN TERDETEKSI'?'SERANGAN':
-                                 s.system==='NORMAL'?'NORMAL':'MENUNGGU');
-      $('sysmsg').textContent = s.system;
-      $('scen').textContent = s.system==='MENUNGGU DATA'
-        ? 'menunggu pesan pertama dari node / analyzer' : '';
-    }
-    $('spps').textContent = (s.global.pps_15s != null ? s.global.pps_15s : s.global.pps) ?? '–';
-    $('sbps').textContent = fmtRate(s.global.bps_15s != null ? s.global.bps_15s : s.global.bps);
+    b.className = 'banner ' + (s.system==='ANOMALI TERDETEKSI'?'SERANGAN':
+                               s.system==='NORMAL'?'NORMAL':'MENUNGGU');
+    $('sysmsg').textContent = s.system;
+    $('scen').textContent = atk.running ? `Uji ${atk.kode} sedang berjalan — bukan bukti deteksi` :
+      s.system==='MENUNGGU DATA' ? 'Menunggu data node' : '';
+    $('spps').textContent = s.analyzer_active ? s.global.pps : '–';
+    $('sbps').textContent = s.analyzer_active ? fmtRate(s.global.bps) : '–';
     $('son').textContent = `${s.global.online}/${s.global.devices}`;
     $('ssrc').textContent = (s.metric_source||{}).label || '–';
 
-    // baris data node — v9.2.5: grafik memakai jendela 15 dtk (stabil antar
-    // detik namun responsif 1-2 dtk terhadap S1/S3/S4; nilai instan murni
-    // membuat garis loncat 0<->nilai tiap node Publish tiap 10 dtk)
+    // Nilai window asli 1 detik; status dari deteksi rolling 15 detik.
     const rows = Object.values(s.nodes)
       .map(n => ({ip:n.ip, name:n.name, sensor:n.sensor, topic:n.topic,
-                  pps:n.pps_15s||0, bps:n.bps_15s||0, avg:n.avg_pkt_size_15s||0,
+                  pps:n.pps||0, bps:n.bps||0, avg:n.avg_pkt_size||0,
+                  pps15:n.pps_15s, bps15:n.bps_15s, avg15:n.payload_available_15s ? n.avg_pkt_size_15s : null,
+                  ready:n.status === 'OK' || n.status === 'ALERT',
+                  measured:s.analyzer_active && !!n.first_seen,
+                  isCam:/cam|kamera/i.test([n.name,n.sensor,n.topic].join(' ')),
                   total:n.total_publish||0, on:n.presence==='ONLINE',
                   alert:n.status==='ALERT', thr:(n.thresholds||{}).pps||0,
                   thrB:(n.thresholds||{}).bps||0, thrA:(n.thresholds||{}).avg_pkt_size||0}))
       .sort((a,c) => a.name.localeCompare(c.name, 'id'));
-    hist.push({t: Date.now()/1000, rows});
-    if(hist.length > MAXPTS) hist.shift();
-    lastTick = performance.now();          // mulai animasi titik baru
+    hist = MINTS.trafficHistory(s, MAXPTS, true);
+    lastTick = 0; // tanpa animasi yang mengubah tinggi nilai
 
     // threshold garis putus: min antar node yang punya threshold (v9.2.5:
     // kini di TIGA panel — PPS, B/s, dan ukuran paket — dan otomatis ikut
     // berubah saat threshold diedit di menu Pengaturan)
-    const thrs = rows.map(r => r.thr).filter(v => v > 0);
-    THR = thrs.length ? Math.min(...thrs) : 0;
-    const thrB = rows.map(r => r.thrB).filter(v => v > 0);
-    THRB = thrB.length ? Math.min(...thrB) : 0;
-    const thrA = rows.map(r => r.thrA).filter(v => v > 0);
-    THRA = thrA.length ? Math.min(...thrA) : 0;
+    const toThresholds = field => rows
+      .filter(r => r.ip !== (s.broker_ip || '192.168.7.101'))
+      .map(r => ({ip:r.ip, name:r.name, value:Number(r[field]) || 0}))
+      .filter(r => r.value > 0);
+    THR = toThresholds('thr');
+    THRB = toThresholds('thrB');
+    THRA = toThresholds('thrA').filter(t => rows.some(r => r.ip === t.ip && r.isCam));
 
     // 4 panel
     const mp = drawLine('cPps', 'pps', '', THR);
     drawLine('cBps', 'bps', '', THRB);
     drawLine('cAvg', 'avg', '', THRA);
-    $('maxpps').textContent = mp!=null ? `puncak ${fmtAxis(mp)} pesan/dtk` : '';
+    $('maxpps').textContent = '';
     let mb = 0, ma = 0;
     hist.forEach(pt => pt.rows.forEach(r => { if(r.bps>mb) mb=r.bps; if(r.avg>ma) ma=r.avg; }));
-    $('maxbps').textContent = mb ? `puncak ${fmtRate(mb)}` : '';
-    $('maxavg').textContent = ma ? `maks ${fmt(ma)}/pesan` : '';
+    $('maxbps').textContent = '';
+    $('maxavg').textContent = '';
 
     const drows = rows.filter(r => r.bps > 0).sort((a,c) => c.bps-a.bps).slice(0,6);
     const dtot = drows.reduce((s2,r) => s2+r.bps, 0);
     // target doughnut disimpan — penggambaran tiap frame di rAF (lerp halus)
     disTarget = drows.map(r => ({ip: r.ip, v: r.bps, col: nodeColor(r.ip)}));
-    disCenter = [fmtRate(dtot), 'total trafik (15 dtk)'];
+    disCenter = [fmtRate(dtot), 'total trafik (1 dtk)'];
     $('dtot').textContent = drows.length ? `${drows.length} node aktif` : '';
 
     // legenda dgn nilai live
-    $('lPps').innerHTML = legendHTML(rows, 'pps',
-      v => (Math.round(v*10)/10), r => THR && r.pps > THR);
-    $('lBps').innerHTML = legendHTML(rows, 'bps', v => fmtRate(v),
-      r => THRB && r.bps > THRB);
-    $('lAvg').innerHTML = legendHTML(rows, 'avg', v => fmt(v),
-      r => THRA && r.avg > THRA);
+    $('lPps').innerHTML = legendHTML(rows, 'pps15',
+      v => Number(v).toFixed(2), r => r.alert, 'thr');
+    $('lBps').innerHTML = legendHTML(rows, 'bps15', v => fmtRate(v),
+      r => r.alert, 'thrB');
+    $('lAvg').innerHTML = legendHTML(rows.filter(r => r.isCam), 'avg15', v => fmt(v),
+      r => r.alert, 'thrA');
     $('lDis').innerHTML = drows.length ? drows.map(r =>
       `<span class="li"><span class="sw" style="background:${nodeColor(r.ip)}"></span>` +
       `${esc(r.name)} <span class="v">${dtot ? Math.round(r.bps/dtot*100) : 0}%</span> · ${fmtRate(r.bps)}</span>`).join('')
       : '<span class="li">menunggu data…</span>';
+
+    // Distribusi protokol dari tshark live, tanpa perlu merekam sesi.
+    const proto = s.protocol_distribution || {};
+    const protoRows = Object.entries(proto.counts || {})
+      .map(([name, count]) => ({name, count: Math.max(0, Number(count) || 0)}))
+      .filter(e => e.count > 0);
+    const protoTotal = protoRows.reduce((sum, e) => sum + e.count, 0);
+    protoTarget = protoRows.map((e, i) => ({
+      ip: 'proto:' + e.name, v: e.count, col: PALETTE[i % PALETTE.length]
+    }));
+    protoCenter = [protoTotal.toLocaleString('id-ID') + ' pkt',
+                   protoTotal ? '15 menit terakhir' : 'menunggu tshark'];
+    $('ptot').textContent = protoTotal ? 'Tshark live' : 'Menunggu paket';
+    $('lProto').innerHTML = protoRows.length ? protoRows.map((e, i) =>
+      `<span class="li"><span class="sw" style="background:${PALETTE[i % PALETTE.length]}"></span>` +
+      `${esc(e.name)} <span class="v">${Math.round(100 * e.count / protoTotal)}%</span> · ${e.count.toLocaleString('id-ID')} pkt</span>`
+    ).join('') : '<span class="li">Belum ada data protokol</span>';
 
     // tabel node realtime
     $('trows').innerHTML = rows.map(r => `
@@ -347,9 +388,9 @@ async function tick(){
         <td>${esc(r.sensor)}</td>
         <td class="mono">${esc(r.ip)}</td>
         <td class="mono">${esc(r.topic)}</td>
-        <td class="num ${THR && r.pps > THR ? 'hot':''}">${r.pps}</td>
-        <td class="num ${THRB && r.bps > THRB ? 'hot':''}">${fmtRate(r.bps)}</td>
-        <td class="num ${THRA && r.avg > THRA ? 'hot':''}">${r.avg ? fmt(r.avg) : '–'}</td>
+        <td class="num ${r.alert ? 'hot':''}">${r.measured ? r.pps : '–'}</td>
+        <td class="num ${r.alert ? 'hot':''}">${r.measured ? fmtRate(r.bps) : '–'}</td>
+        <td class="num ${r.isCam && r.alert ? 'hot':''}">${r.measured && r.isCam && r.avg ? fmt(r.avg) : '–'}</td>
         <td class="num">${r.total.toLocaleString('id-ID')}</td>
         <td>${r.alert ? '<span class="pill alert">ALERT</span>'
             : r.on ? '<span class="pill ok">ONLINE</span>'
@@ -368,8 +409,9 @@ MINTS.rafLoop(() => {
   const mp = drawLine('cPps', 'pps', '', THR);
   drawLine('cBps', 'bps', '', THRB);
   drawLine('cAvg', 'avg', '', THRA);
-  $('maxpps').textContent = mp!=null ? `puncak ${fmtAxis(mp)} pesan/dtk` : '';
-  if(disTarget.length) drawDoughnut('cDis', disTarget, disCenter[0], disCenter[1]);
+  $('maxpps').textContent = '';
+  drawDoughnut('cDis', disTarget, disCenter[0], disCenter[1]);
+  drawDoughnut('cProto', protoTarget, protoCenter[0], protoCenter[1]);
 });
 </script>
 {% endblock %}

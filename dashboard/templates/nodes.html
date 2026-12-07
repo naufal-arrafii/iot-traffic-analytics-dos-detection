@@ -3,12 +3,10 @@
 {% block content %}
 
 <h2 class="sec">Node Terpasang
-  <a class="helpchip" href="/bantuan#node">Cara membaca halaman ini →</a>
+  <a class="helpchip" href="/bantuan#node">Panduan →</a>
 </h2>
 <p style="color:var(--muted);font-size:13px;margin:-6px 0 14px">
-  Nilai sensor diperbarui langsung dari broker MQTT (iot/#). Status kehadiran
-  digabung dari ping ICMP, pesan MQTT terakhir, dan trafik yang dilihat analyzer —
-  node yang benar-benar mati akan langsung tertandai <b>OFFLINE</b>.
+  Data sensor berasal dari MQTT. Status node dihitung dari ping, pesan terakhir, dan aktivitas jaringan.
 </p>
 <div class="nodegrid" id="nodegrid"><div class="empty">memuat…</div></div>
 
@@ -130,10 +128,10 @@ function drawSpark(ip){
   [0.5,1].forEach(f => { const y = Y(maxv*f);
     ctx.beginPath(); ctx.moveTo(5,y); ctx.lineTo(w-5,y); ctx.stroke(); });
   const col = nodeColor(ip);
-  let ys = MINTS.ema(arr.map(p => Y(p.pps)), 0.6);   // nilai -> piksel
+  let ys = arr.map(p => Y(p.pps)); // titik aktual
   let xs = arr.map((_, i) => X(i));
   // titik terakhir tumbuh mulus (ease-out 600ms)
-  const grow = MINTS.easeOut(Math.min((performance.now() - sparkTick)/600, 1));
+  const grow = 1; // tidak mengubah tinggi titik
   if(grow < 1){
     const yg = MINTS.lerp(ys[ys.length-2], ys[ys.length-1], grow);
     ys[ys.length-1] = yg;
@@ -156,14 +154,13 @@ function readingRow(label, value, unit, age){
     </div>`;
 }
 
-function nodeDetail(n){
+function nodeDetail(n, active){
   const on = n.presence === 'ONLINE';
   const isCam = n.photo || /kamera|cam/i.test(n.sensor + n.topic);
   let live;
   if(isCam){
-    /* Foto tetap ditampilkan walau node sempat offline (badge TERAKHIR)
-       supaya kotak kamera tidak menghilang-hilang (anti flicker). */
-    const ph = n.photo;
+    // Riwayat tetap di cache, tetapi bukan data live saat offline.
+    const ph = on ? n.photo : null;
     if(ph){
       const hist = (n.photo_history || []).slice().reverse();   // terbaru dulu
       live = `
@@ -194,14 +191,14 @@ function nodeDetail(n){
       <div class="nocam">
         <svg width="30" height="30" viewBox="0 0 24 24" fill="none" stroke="currentColor"
              stroke-width="2" style="color:var(--muted)"><path d="M23 19a2 2 0 0 1-2 2H3a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h4l2-3h6l2 3h4a2 2 0 0 1 2 2z"/><circle cx="12" cy="13" r="4"/></svg>
-        <span>${on ? 'menunggu foto pertama…' : 'kamera offline — belum ada foto'}</span>
+        <span>${on ? 'Menunggu foto…' : 'kamera offline'}</span>
       </div>
     </div>`;
     }
-  } else if(n.readings && n.readings.items){
+  } else if(on && n.readings && n.readings.items){
     live = `<div class="readings">` + n.readings.items.map(r =>
              readingRow(r.label, r.value, r.unit, n.readings.age)).join('') + `</div>`;
-  } else if(n.readings && n.readings.text){
+  } else if(on && n.readings && n.readings.text){
     live = `<div class="readings"><div class="rd"><span class="ic">${ICONS.info}</span>
             <div><div class="lb">Payload terakhir</div>
             <div class="num" style="font-size:14px;word-break:break-all">${esc(n.readings.text)}</div></div>
@@ -209,7 +206,7 @@ function nodeDetail(n){
   } else {
     live = `<div class="readings"><div class="rd"><span class="ic">${ICONS.info}</span>
             <div><div class="lb">Status data</div>
-            <div class="num" style="font-size:14px">${on?'menunggu payload sensor…':'node offline'}</div></div>
+            <div class="num" style="font-size:14px">${on?'Menunggu data sensor…':'node offline'}</div></div>
             </div></div>`;
   }
 
@@ -234,15 +231,15 @@ function nodeDetail(n){
       ${isCam ? '' : live}
       <div class="spark">
         <canvas id="spark-${esc(n.ip)}"></canvas>
-        <div class="sl">PPS 15 dtk terakhir</div>
+        <div class="sl">PPS per detik</div>
       </div>
     </div>
     ${isCam ? live : ''}
     <div class="metrics">
-      <div><b>${(n.pps_15s||0).toLocaleString('id-ID',{maximumFractionDigits:2})}</b><span>PPS${n.thresholds.pps?' <span class="thr">thr '+n.thresholds.pps+'</span>':''}</span></div>
-      <div><b>${fmt(n.bps_15s)}/s</b><span>BPS${n.thresholds.bps?' <span class="thr">thr '+fmt(n.thresholds.bps)+'</span>':''}</span></div>
-      <div><b>${fmt(n.avg_pkt_size_15s)}</b><span>avg pkt${n.thresholds.avg_pkt_size?' <span class="thr">thr '+fmt(n.thresholds.avg_pkt_size)+'</span>':''}</span></div>
-      <div><b>${n.total_publish||0}</b><span>total pesan</span></div>
+      <div><b>${active && n.first_seen ? (n.pps||0).toLocaleString('id-ID') : '–'}</b><span>PPS${n.thresholds.pps?' <span class="thr">thr 15 dtk '+n.thresholds.pps+'</span>':''}</span></div>
+      <div><b>${active && n.first_seen ? fmt(n.bps)+'/s' : '–'}</b><span>BPS${n.thresholds.bps?' <span class="thr">thr 15 dtk '+fmt(n.thresholds.bps)+'</span>':''}</span></div>
+      ${isCam ? `<div><b>${n.payload_available_15s ? fmt(n.avg_pkt_size_15s) : "–"}</b><span>Payload maksimum (15 dtk)${n.thresholds.avg_pkt_size?' <span class="thr">batas '+fmt(n.thresholds.avg_pkt_size)+'</span>':''}</span></div>` : ''}
+      <div><b>${n.total_publish||0}</b><span>total paket</span></div>
     </div>
     ${n.alerts && n.alerts.length ? `<div class="tagline"><span class="tag">⚠ ${n.alerts.map(esc).join(', ')}</span></div>` : ''}
     <details class="ident">
@@ -267,12 +264,12 @@ async function tick(){
     const r = await jfetch('/api/state');
     const s = await r.json();
     const nodes = Object.values(s.nodes);
-    $('nodegrid').innerHTML = nodes.map(nodeDetail).join('')
+    $('nodegrid').innerHTML = nodes.map(n => nodeDetail(n, s.analyzer_active)).join('')
                            || '<div class="empty">belum ada node — cek devices.json</div>';
+    const history = MINTS.trafficHistory(s, MAXPTS);
     nodes.forEach(n => {
-      const arr = ppsHist[n.ip] = ppsHist[n.ip] || [];
-      arr.push({t: Date.now()/1000, pps: n.pps_15s||0});   // v9.2.5: 15 dtk — responsif
-      if(arr.length > MAXPTS) arr.shift();
+      ppsHist[n.ip] = history.flatMap(pt => pt.rows.filter(r => r.ip === n.ip)
+        .map(r => ({t:pt.t, pps:r.pps})));
     });
     sparkTick = performance.now();       // mulai animasi titik baru sparkline
     nodes.forEach(n => drawSpark(n.ip));
@@ -292,7 +289,7 @@ setInterval(() => {
 }, 5000);
 
 tick();
-setInterval(tick, 2000);
+setInterval(tick, 1000);
 /* sparkline digambar tiap frame: denyut halus + titik tumbuh — bukan lompatan */
 MINTS.rafLoop(() => {
   Object.keys(ppsHist).forEach(drawSpark);
