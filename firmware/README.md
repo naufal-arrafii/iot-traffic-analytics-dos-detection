@@ -59,7 +59,3 @@ self-healing** agar node pulih sendiri tanpa dicabut-colok ulang.
   tanpa penyesuaian wiring/power (ESP32-CAM butuh suplai 5V stabil).
 - Sebelum hardware siap, tim tetap bisa uji penuh pakai simulator
   `scripts/test_publish.py` (format payload sama persis).
-
-
-### Kamera: diagnostik S3 dari dashboard
-Gunakan sketch ESP32_3_CAM dalam ZIP ini. Menu S3 (admin) meminta satu transfer 210 KiB, tanpa pengulangan otomatis. Jeda 60 detik dan keberhasilan foto pemulihan tetap wajib. Status `api_ok` hanya hasil API publish; verifikasi pesan utuh dengan PCAP. S1, S2, S4 tetap diuji lokal. Tombol Stop hanya mengakhiri pengamatan.
