@@ -8,24 +8,6 @@
  *  IP statis    : 192.168.7.105  (registry devices.json v9)
  *  Broker       : 192.168.7.101 : 1883 (laptop server, Mosquitto)
  *
- *  v9.3.1-ATK — MODE SERANGAN DARI NODE (porting dari Node 1 v9.3-ATK):
- *   - Skenario S1/S2/S3 (dan S4 per-node) bisa dijalankan LANGSUNG dari
- *     perangkat ini — melengkapi jobdesk Tabel 3.2 proposal & deliverable (b).
- *   - Pemicu: Serial Monitor 115200 (line ending = Newline) ATAU topik
- *     perintah MQTT  iot/cmd/cahaya (node ini) dan  iot/cmd/all  (semua).
- *   - Pengaman: durasi maks 300 dtk, perintah ditolak saat MQTT putus,
- *     payload serangan bertanda "atk":1 (filter Wireshark mqtt contains "atk":1).
- *   - Parameter default sama persis scripts/attack_sim.py (threshold tidak berubah).
- *
- *  PERBAIKAN v9.1 (dipertahankan):
- *   1. IP statis .105 SESUAI devices.json (firmware lama memakai IP
- *      lain -> ping dashboard gagal -> node tampak OFFLINE).
- *   2. Sensor BH1750 tidak terdeteksi saat boot TIDAK fatal: node
- *      tetap online, sensor di-coba ulang otomatis tiap 5 dtk.
- *   3. Fallback DHCP bila IP statis gagal + WiFi.setSleep(false).
- *   4. Self-healing: WiFi >60 dtk -> reconnect; MQTT >5 menit -> restart.
- *   5. Interval 10 dtk = baseline kalibrasi threshold v9 (devices.json).
- *
  *  Wiring I2C: SDA=GPIO21, SCL=GPIO22, VCC=3V3, GND.
  *  Library (Library Manager): PubSubClient + BH1750 (Christopher Laws).
  *  Board: "ESP32 Dev Module" | Upload 921600 | Serial Monitor 115200
