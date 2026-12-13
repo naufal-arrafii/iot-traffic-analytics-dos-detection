@@ -14,7 +14,7 @@
  * ================================================================
  */
 
-// ---------------------- KONFIGURASI (EDIT INI) ----------------------
+// ---------------------- KONFIGURASI ----------------------
 const char* WIFI_SSID  = "MINT-LAB";       // <-- GANTI: nama WiFi lab
 const char* WIFI_PASS  = "mintlab2026";    // <-- GANTI: password WiFi lab
 
